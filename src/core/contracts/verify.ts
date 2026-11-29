@@ -274,7 +274,7 @@ export function buildAnswerBrief(
 		`Sources it gave (UpToDate topics are cited by title and section; inline source IDs are omitted because their mapping to these sources is unknown):\n${refs}`,
 		crosscheckSection(checks, lookupFailed),
 		[
-			"What to do now: compare the answer with what you taught. If anything differs, correct it plainly in this reply and cite it as " +
+			"When you use it: compare the answer with what you taught. If anything differs, correct it plainly and cite it as " +
 				`"${cite}". If it agrees, say the provisional claim is now confirmed (cite the same way).`,
 			"Expert AI is an experimental Gen-AI pilot — if a reference it cites was NOT FOUND above, say that claim stays unverified instead of presenting it as settled.",
 			ANKI_OFFER_INSTRUCTION,

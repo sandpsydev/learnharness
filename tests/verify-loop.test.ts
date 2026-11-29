@@ -28,7 +28,8 @@ const { createTeacherTools } = await import("../src/agent/tools.ts");
 const { composeInstructions } = await import("../src/agent/teacher-agent.ts");
 const verifyServer = await import("../src/server/verify.ts");
 const api = await import("../src/server/verify-api.ts");
-const { setTurnRunner, discardChatDeliveries } = await import("../src/server/jobs.ts");
+const { setTurnRunner, discardChatDeliveries, registerLiveAgent, unregisterLiveAgent, settleSteers, noteSteersDurable } = await import("../src/server/jobs.ts");
+const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
 const { steerDelivered } = await import("../src/core/contracts.ts");
 const { pendingExpertAnswerNotice } = await import("../components/queued-steers.tsx");
 
@@ -434,36 +435,41 @@ describe("the verify loop", () => {
 		assert.equal(jobStore.listJobs(chatId).length, jobsBefore);
 	});
 
-	it("rides the REAL wake pipeline: the answer lands in the session and the job is acknowledged", async () => {
+	it("rides the REAL wake pipeline: the answer is held (no reply of its own), then lands on the learner's next turn", async () => {
 		const chatId = newChat("Wake");
 		const [item] = verifyStore.addItems(chatId, [{ prompt: "Q-wake", provisionalClaim: "taught claim" }]);
 		let wakes = 0;
-		// A fake wake turn that persists its steers like the real handler.
-		setTurnRunner(async (cid, input) => {
-			wakes++;
-			const record = chatStore.getChat(cid)!;
-			if (input.type === "steers") {
-				chatStore.saveMessages(cid, [...record.messages, ...input.steers.filter((s) => !steerDelivered(record.messages, s.id))]);
-			}
-			return 200;
-		});
+		setTurnRunner(async () => { wakes++; return 200; });
 		verifyServer.receiveAnswer(item!.id, { text: "Wake answer." });
 		await verifyServer.deliverAnswer(item!.id, { fetchFn: fakeNcbi() });
 		const jobId = verifyStore.getItem(item!.id)!.deliveryJobId!;
 		assert.match(pendingExpertAnswerNotice(jobStore.listJobs(chatId), chatId, chatStore.getChat(chatId)!.messages)!, /Expert AI answer received/);
-		assert.equal(wakes, 0, "the receipt comes from pending state, before a teacher turn");
-		const started = Date.now();
-		while (jobStore.getJob(jobId)!.delivery?.status !== "delivered") {
-			if (Date.now() - started > 10_000) throw new Error("timeout waiting for delivery");
-			await new Promise((r) => setTimeout(r, 25));
-		}
-		assert.equal(wakes, 1);
+		// Longer than the pump's grace: an idle wake would have fired by now.
+		await new Promise((r) => setTimeout(r, 1800));
+		assert.equal(wakes, 0, "the answer starts no teacher reply by itself");
+		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending");
+
+		// The learner's next message starts a run, which takes the held answer once.
+		const handed: Array<{ id: string }> = [];
+		const agent = { steer: (m: { id: string }) => handed.push(m) } as never;
+		assert.ok(beginTurn(chatId));
+		registerLiveAgent(chatId, agent);
+		assert.equal(handed.length, 1);
+		const messages = [...chatStore.getChat(chatId)!.messages, ...handed] as never[];
+		chatStore.saveMessages(chatId, messages);
+		noteSteersDurable(chatId, handed as never);
+		unregisterLiveAgent(chatId);
+		settleSteers(chatId, handed);
+		endTurn(chatId);
+		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "delivered");
 		assert.equal(pendingExpertAnswerNotice(jobStore.listJobs(chatId), chatId, chatStore.getChat(chatId)!.messages), null);
-		const messages = chatStore.getChat(chatId)!.messages as Array<{ role: string; customType?: string; content: unknown }>;
-		const marker = messages.find((m) => m.role === "custom" && m.customType === "subagent-steer");
+		assert.equal(wakes, 0);
+		const saved = chatStore.getChat(chatId)!.messages as Array<{ role: string; customType?: string; content: unknown }>;
+		const marker = saved.find((m) => m.role === "custom" && m.customType === "subagent-steer");
 		assert.ok(marker, "the brief is in the session as a steer marker");
 		assert.match(String(marker.content), /Wake answer\./);
 		assert.match(String(marker.content), /taught claim/);
+		assert.match(String(marker.content), /for you, not the learner/i);
 	});
 });
 

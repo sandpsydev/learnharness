@@ -244,7 +244,7 @@ describe("an old chat that already holds copies", () => {
 		return { messages: [...messages, marker, ...copies, { ...(big("after", 5) as object), id: "after" } as LhMessage], results };
 	}
 
-	it("replays to the model once, shows once, and the saved file is not rewritten", () => {
+	it("replays to the model once, is never shown, and the saved file is not rewritten", () => {
 		const { messages, results } = ownersShape();
 		const chat = chatStore.createChat("once: old chat");
 		chatStore.saveMessages(chat.id, messages);
@@ -258,7 +258,8 @@ describe("an old chat that already holds copies", () => {
 		const view = projectView(saved);
 		const viewIds = view.map((m) => m.id);
 		assert.equal(new Set(viewIds).size, viewIds.length, "the view has no repeated message ids");
-		for (const steer of results) assert.equal(viewIds.filter((id) => id === steer.id).length, 1);
+		// Research results are for the teacher only: the view carries no copy at all.
+		for (const steer of results) assert.equal(viewIds.filter((id) => id === steer.id).length, 0);
 
 		assert.equal(fs.readFileSync(file, "utf-8"), before, "loading and projecting never rewrite the saved chat");
 	});

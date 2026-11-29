@@ -413,9 +413,12 @@ describe("steer card rendering (the delivered artifact)", () => {
 		assert.match(htmlNoMeta, /job-aborted-badge/, "metadata is pump mechanics, never the render seam");
 	});
 
+	// A web research / Expert AI result never reaches the learner (view.ts hides
+	// it); the card still renders for a learner's own highlight, which rides the
+	// research kind under a highlight_ key.
 	it("renders a quiet Research-complete one-liner whose collapsed <details> carries the full brief", () => {
 		const steer = buildSubagentSteer(
-			{ id: "jr", kind: "research", toolCallId: "cr" },
+			{ id: "jr", kind: "research", toolCallId: "highlight_cr" },
 			{
 				brief: "Plato (c. 428–348 BCE) founded the Academy, a very long brief that would clutter the transcript.",
 				sources: [

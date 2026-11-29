@@ -17,7 +17,9 @@ import { VisualOutputCard } from "@/components/artifacts/visual-card";
  * ("data-subagent-artifact") carries the result. It renders as an artifact —
  * NEVER a learner bubble, never wrapped in a message container:
  *
- *   research — a quiet "Research complete" one-liner that expands on demand
+ *   research — web research and Expert AI results never reach this card (the
+ *     view hides them: they are for the teacher only); a learner's own
+ *     highlight does. A quiet "Research complete" one-liner that expands on demand
  *     (native <details>) to the full persisted brief + sources: the brief is
  *     too long to inline by default and the teacher's wake turn weaves it
  *     into the lesson anyway. Failures keep the failure card (the brief

@@ -41,7 +41,7 @@ for (const revokedAfterQueue of [false, true]) {
 		connection(revokedAfterQueue);
 		const chat = stores.chatStore.createChat("Scratch mixed queue");
 		stores.chatStore.saveSettings(chat.id, { model: { provider: "chatgpt", id: "gpt-5" } });
-		const job = stores.jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "scratch-job-call" });
+		const job = stores.jobStore.createJob({ kind: "pdf", chatId: chat.id, toolCallId: "scratch-job-call" });
 		const result = { brief: "Scratch completed job result", sources: [] };
 		stores.jobStore.updateJob(job.id, { status: "done", result, delivery: { kind: "result", status: "pending" } });
 		const marker = buildSubagentSteer(job, result);

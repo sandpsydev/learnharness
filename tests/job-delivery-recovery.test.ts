@@ -48,7 +48,8 @@ function chat(blocked = false) {
 	return value;
 }
 function pending(chatId: string) {
-	const value = stores.jobStore.createJob({ kind: "research", chatId, toolCallId: "fixture-call" });
+	// pdf, not research: a research result never wakes an idle teacher, and these tests exercise the wake pipeline.
+	const value = stores.jobStore.createJob({ kind: "pdf", chatId, toolCallId: "fixture-call" });
 	const job = stores.jobStore.updateJob(value.id, {
 		status: "done", result, activity: "finished", delivery: { kind: "result", status: "pending" },
 	})!;

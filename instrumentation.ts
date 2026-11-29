@@ -10,6 +10,11 @@ export async function register() {
 	if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.NODE_ENV === "test") return;
 	const { startVerifyApi } = await import("./src/server/verify-api.ts");
 	await startVerifyApi();
+	// Ctrl+C / SIGTERM must end the process: without this the extension listener
+	// kept an old server alive (and owning the extension port) after a restart.
+	const { installShutdownHandlers } = await import("./src/server/shutdown.ts");
+	const { verifyApiHandle } = await import("./src/server/verify-api.ts");
+	installShutdownHandlers({ close: () => verifyApiHandle()?.close() });
 	// The Obsidian copy (medical fork): watches the graph and keeps the vault in step.
 	const { startObsidianSync } = await import("./src/server/obsidian.ts");
 	startObsidianSync();

@@ -397,8 +397,33 @@ export function isSubagentFailure(
 	return typeof r.svg !== "string" || r.svg.length === 0;
 }
 
+/** Tool-call key prefix of a learner-sent browser highlight. Highlights ride
+ *  the research job kind through the same wake pipeline but are the learner's
+ *  own words, so they stay visible and prompt a reply (see isTeacherOnlyJob). */
+export const HIGHLIGHT_KEY_PREFIX = "highlight_";
+
+/** A job result that is for the TEACHER ONLY: web research briefs and
+ *  UpToDate Expert AI answers (both kind "research"). The learner never sees
+ *  one in the chat, and one arriving while the teacher is idle waits for the
+ *  next learner turn instead of starting a reply. Figures, PDF readings,
+ *  demos, visuals and learner highlights are not teacher-only. */
+export function isTeacherOnlyJob(kind: JobKind | undefined, toolCallId: string | undefined): boolean {
+	return kind === "research" && !(toolCallId ?? "").startsWith(HIGHLIGHT_KEY_PREFIX);
+}
+
+/** The same test on a steer marker: a finished (not aborted) teacher-only result. */
+export function isTeacherOnlySteer(steer: Pick<LhMarkerMessage, "customType" | "details">): boolean {
+	if (steer.customType !== "subagent-steer") return false;
+	const d = steer.details as Partial<SteerDetails> | undefined;
+	return isTeacherOnlyJob(d?.kind, d?.toolCallId);
+}
+
 /** The model-facing text of a steer: what the result IS, what to do with it. */
-function steerText(kind: JobKind, result: ResearchResult | DemoResult | VisualResult | PdfResult | FigureResult): string {
+function steerText(
+	kind: JobKind,
+	result: ResearchResult | DemoResult | VisualResult | PdfResult | FigureResult,
+	toolCallId: string,
+): string {
 	if (isSubagentFailure(kind, result)) {
 		if (kind === "research")
 			return `${(result as ResearchResult).brief}\n\nContinue with what you can establish and flag the uncertainty to the learner.`;
@@ -412,8 +437,13 @@ function steerText(kind: JobKind, result: ResearchResult | DemoResult | VisualRe
 			return `${(result as FigureResult).brief}\n\nNo picture is coming. Describe it in words and point the learner to their atlas or imaging; do not draw it.`;
 		return `The figure could not be made: ${(result as VisualResult).notes ?? "unknown reason"}. Fall back to prose or mermaid, or re-call visual with a tighter brief.`;
 	}
-	if (kind === "research")
-		return `Research complete — the researcher's full brief follows. Weave it into the lesson and cite its sources when you use its findings:\n\n${(result as ResearchResult).brief}`;
+	if (kind === "research") {
+		const brief = (result as ResearchResult).brief;
+		// Learner highlights keep the original hand-over: they are the learner's own words.
+		if (!isTeacherOnlyJob(kind, toolCallId))
+			return `Research complete — the researcher's full brief follows. Weave it into the lesson and cite its sources when you use its findings:\n\n${brief}`;
+		return `Research result — this is for you, not the learner; they cannot see it. Use it now only if it changes the step you are teaching right now. Otherwise keep the findings and present them when the lesson reaches the step they belong to, citing the sources then:\n\n${brief}`;
+	}
 	if (kind === "pdf")
 		return `PDF reading complete — the reader's brief on "${(result as PdfResult).path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\n${(result as PdfResult).brief}`;
 	if (kind === "figure") return (result as FigureResult).brief;
@@ -439,7 +469,7 @@ export function buildSubagentSteer(
 		id: `steer_${job.id}`,
 		role: "custom",
 		customType: "subagent-steer",
-		content: steerText(job.kind, result),
+		content: steerText(job.kind, result, job.toolCallId),
 		display: true,
 		details: {
 			jobId: job.id,

@@ -975,7 +975,9 @@ describe("researcher agent", () => {
  */
 describe("wake pipeline (src/server/jobs.ts)", () => {
 	/** A chat with a finished job ready for delivery. */
-	function setup(kind: "research" | "demo" = "research"): { chatId: string; jobId: string; steer: SteerMessage } {
+	// pdf by default: a research result is held for the next learner turn and never wakes an idle
+	// teacher (tests/teacher-only-results.test.ts), while these tests exercise the wake pipeline itself.
+	function setup(kind: "research" | "demo" | "pdf" = "pdf"): { chatId: string; jobId: string; steer: SteerMessage } {
 		const chat = chatStore.createChat("Test: wake pipeline");
 		trackChat(chat.id);
 		chatStore.saveMessages(chat.id, [{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never]);
@@ -1340,7 +1342,7 @@ describe("Wave C: live steering handoff + settlement reconciliation", () => {
 
 	it("the idle wake carries EVERY pending marker in ONE turn", async () => {
 		const { chatId, steer } = setup();
-		const job2 = jobStore.createJob({ kind: "research", chatId, toolCallId: "call-2" });
+		const job2 = jobStore.createJob({ kind: "pdf", chatId, toolCallId: "call-2" });
 		trackJob(job2.id);
 		const result: ResearchResult = { brief: "Second result.", sources: [] };
 		jobStore.updateJob(job2.id, { result });
@@ -1741,7 +1743,7 @@ describe("abort (src/server/jobs.ts abortJob)", () => {
 		const chat = chatStore.createChat("Test: abort delivering job");
 		trackChat(chat.id);
 		chatStore.saveMessages(chat.id, [{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never]);
-		const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "call-abort3" });
+		const job = jobStore.createJob({ kind: "pdf", chatId: chat.id, toolCallId: "call-abort3" }); // pdf: its queued result must wake the teacher once the gates open
 		trackJob(job.id);
 		const result: ResearchResult = { brief: "Done: it works.", sources: [{ title: "s", url: "https://x.test" }] };
 		jobStore.updateJob(job.id, { result, status: "done", activity: "finished", delivery: { kind: "result", status: "pending" } });
@@ -1803,7 +1805,8 @@ describe("stale-job recovery sweep (liveness-gated)", () => {
 		const chat = chatStore.createChat("Test: stale sweep");
 		trackChat(chat.id);
 		chatStore.saveMessages(chat.id, [{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never]);
-		const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: `call-sweep-${createdJobs.length}` });
+		// pdf: this fixture's re-delivery must wake the teacher (a research result would be held).
+		const job = jobStore.createJob({ kind: "pdf", chatId: chat.id, toolCallId: `call-sweep-${createdJobs.length}` });
 		trackJob(job.id);
 		if (withResult) jobStore.updateJob(job.id, { result: withResult, activity: "delivering result" });
 		return { chatId: chat.id, jobId: job.id };

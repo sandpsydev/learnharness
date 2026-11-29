@@ -512,9 +512,14 @@ it("Wave C: markers injected mid-run (custom role, follow-up delivery) append to
 		customType: "subagent-steer",
 		content: "The research result arrived.",
 		display: true,
-		details: { jobId: "job_x", kind: "research" },
+		details: { jobId: "job_x", kind: "pdf" },
 		timestamp: 2,
 	};
+	// A web research / Expert AI marker injected live is never shown to the learner.
+	const hidden = { ...marker, id: "steer_job_r", details: { jobId: "job_r", kind: "research", toolCallId: "call_r" } };
+	m.applyWireEvent({ type: "message_start", message: hidden } as never);
+	m.applyWireEvent({ type: "message_end", message: hidden } as never);
+	assert.equal(m.getState().messages.some((v) => v.id === hidden.id), false, "a research marker adds no view message");
 	m.applyWireEvent({ type: "message_start", message: marker } as never);
 	m.applyWireEvent({ type: "message_end", message: marker } as never);
 

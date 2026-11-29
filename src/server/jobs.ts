@@ -38,6 +38,15 @@
  *          jobId (steerDelivered): a crashed wake or a duplicate deliver
  *          is skipped, not duplicated.
  *
+ *   HELD RESULTS (teacher-only): a web research brief or an Expert AI
+ *     answer (isTeacherOnlySteer) never starts an idle wake — the learner
+ *     must not see an unprompted reply about it. It stays in the registry
+ *     (and as a pending job delivery on disk, so a restart keeps it) and
+ *     rides the chat's NEXT run, the learner's next message, through the
+ *     same hand-off as any parked marker. During a live run it is steered
+ *     in exactly as before. If an idle wake fires anyway for another
+ *     reason (an abort notice, a highlight), held results ride along.
+ *
  *   settleSteers(chatId, persisted) — the handler calls this at turn
  *     settlement (after unregisterLiveAgent): entries the run DELIVERED
  *     resolve + acknowledge delivery; entries handed to the dying
@@ -61,6 +70,7 @@ import {
 	buildAbortSteer,
 	buildSubagentSteer,
 	isSubagentFailure,
+	isTeacherOnlySteer,
 	steerDelivered,
 	type JobRecord,
 	type SteerMessage,
@@ -167,6 +177,11 @@ const RETRY_BACKOFF_MS = [500, 1000, 2000, 5000] as const;
 
 function delay(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Held results wait for the next learner turn; they never wake an idle chat. */
+function isHeld(entry: QueuedSteer): boolean {
+	return isTeacherOnlySteer(entry.steer);
 }
 
 /** The job a steer belongs to, if it is a job steer (result/abort);
@@ -533,6 +548,10 @@ async function pump(chatId: string): Promise<void> {
 				}
 			}
 
+			// Only held results are waiting (nothing else owes a wake): leave
+			// them parked for the learner's next turn — no timer, no reply.
+			if (!stillPending.some((entry) => !entry.handedTo && !isHeld(entry))) { parked = true; return; }
+
 			// VEHICLE 2 — THE IDLE WAKE: one server-side turn carrying EVERY
 			// pending marker as its input appends (the handler write-ahead
 			// persists them under the wake's own turn claim).
@@ -558,8 +577,10 @@ async function pump(chatId: string): Promise<void> {
 			// A live run may have delivered some markers while the gates were
 			// closed — re-check: only still-missing markers ride the wake.
 			noteSteersDurable(chatId, fresh.messages);
-			const fire = (s.queues.get(chatId) ?? []).filter((entry) => !entry.waking && !entry.deferred && !entry.handedTo);
-			if (fire.length === 0) return;
+			const eligible = (s.queues.get(chatId) ?? []).filter((entry) => !entry.waking && !entry.deferred && !entry.handedTo);
+			// Held results ride a wake that something else started; they never start one.
+			const fire = eligible.some((entry) => !isHeld(entry)) ? eligible : [];
+			if (fire.length === 0) { parked = true; return; }
 
 			// THE DISMISSAL PAUSE (owner design 2026-10-03, "A2"): the record
 			// ends in a user dismissal — the session waits for the USER. Hold
@@ -613,7 +634,7 @@ async function pump(chatId: string): Promise<void> {
 		// a live run are NOT stragglers (settleSteers owns their resurrection)
 		// — restarting for them would just park in waitForIdle forever.
 		const q = state().queues.get(chatId) ?? [];
-		if (!parked && automaticFollowUpAllowed(chatId, state().liveAgents.get(chatId)) && q.some((e) => e.handedTo === undefined && !e.waking && !e.deferred)) void pump(chatId);
+		if (!parked && automaticFollowUpAllowed(chatId, state().liveAgents.get(chatId)) && q.some((e) => e.handedTo === undefined && !e.waking && !e.deferred && !isHeld(e))) void pump(chatId);
 	}
 }
 
@@ -699,7 +720,7 @@ function restorePendingDeliveries(chatId: string): void {
 async function waitForIdle(chatId: string): Promise<void> {
 	for (;;) {
 		const record = stores.chatStore.getChat(chatId);
-		if (!record || !(state().queues.get(chatId) ?? []).some((entry) => !entry.waking && !entry.deferred && !entry.handedTo)) return;
+		if (!record || !(state().queues.get(chatId) ?? []).some((entry) => !entry.waking && !entry.deferred && !entry.handedTo && !isHeld(entry))) return;
 		const blocked = isTurnRunning(chatId) || danglingQuestionOf(record.messages) !== null;
 		if (!blocked) {
 			await delay(GRACE_MS);

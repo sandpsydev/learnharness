@@ -438,7 +438,7 @@ describe("teacher chat flow (scripted model)", () => {
 		// store (details.jobId indexes it); a synthetic id with no record
 		// yields "" and the pump silently no-ops (the hang this test taught
 		// us about on first contact).
-		const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "call-1" });
+		const job = jobStore.createJob({ kind: "pdf", chatId: chat.id, toolCallId: "call-1" }); // not research: a research result never wakes an idle teacher
 		const steer = buildSubagentSteer(
 			job,
 			{ brief: "The Mercury answer, with sources.", sources: [{ title: "NASA", url: "https://nasa.gov" }] },

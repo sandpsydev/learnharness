@@ -37,7 +37,7 @@ import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 import { dropRepeatedSteers, modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText } from "./native-messages.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
-import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
+import { isTeacherOnlySteer, type SubagentArtifactData, type SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
 
 /** A view part — the loose part vocabulary the renderers consume (the same
@@ -400,6 +400,10 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			return;
 		}
 		case "subagent-steer": {
+			// Research briefs and Expert AI answers are for the teacher only: the
+			// record keeps the marker (the teacher reads it), the learner never
+			// sees a card, brief or answer. Figures and the rest still render.
+			if (isTeacherOnlySteer(marker)) return;
 			const meta = marker.details as SubagentResultMeta;
 			const artifact = marker.details as {
 				kind: SubagentArtifactData["kind"];

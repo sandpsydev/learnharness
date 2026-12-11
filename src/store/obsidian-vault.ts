@@ -12,6 +12,7 @@
  */
 
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { OBSIDIAN_APP_FOLDER, type VaultPort } from "../core/obsidian.ts";
 
@@ -34,7 +35,20 @@ export function vaultProblem(vaultPath: string): string | null {
 		return "That folder doesn't exist. LearnHarness won't create a vault — make it in Obsidian first.";
 	}
 	if (!stat.isDirectory()) return "That path is a file, not a folder.";
+	if (sameFolder(resolved, os.homedir())) return "That is your home folder. Choose your vault folder, which should be a folder inside it.";
 	return null;
+}
+
+/** True when both paths are the same folder on disk (symlinks and a case-insensitive disk included). */
+function sameFolder(a: string, b: string): boolean {
+	const real = (p: string): string => {
+		try {
+			return fs.realpathSync.native(p);
+		} catch {
+			return path.resolve(p);
+		}
+	};
+	return real(a) === real(b);
 }
 
 const MAX_SCAN_DEPTH = 6;

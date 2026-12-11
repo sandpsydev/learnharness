@@ -25,6 +25,7 @@ import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-a
 
 import { externalCliEnv } from "../../core/auth-env.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
+import { claudeCliRecorder, type ClaudeCliRecorder } from "../provider-events.ts";
 import { ClaudeLaunchError, createClaudeLauncher } from "./launch.ts";
 import { parseCliLine, type CliBlock, type CliEvent, type CliUsage } from "./cli-events.ts";
 import { ClaudeCodeError } from "./constants.ts";
@@ -70,6 +71,14 @@ const ABORT_MESSAGE = "Request was aborted";
 const START_FAILED_MESSAGE = "claude CLI failed to start";
 const NO_STOP_REASON_MESSAGE = "claude CLI ended the message without a stop reason";
 const NOT_SIGNED_IN_ERROR = "authentication_failed";
+/**
+ * The CLI checks every tool call's arguments itself and, when they are broken (a model slip: JSON that
+ * runs into tag syntax, a missing required field), answers the call with an error and lets the model try
+ * again. That never reaches the bridge, so nothing was executed and the retry is safe to follow. A model
+ * that keeps failing is stopped after this many such answers in a row, so it cannot loop on its own cost.
+ */
+const MAX_CLI_REJECTED_CALLS = 3;
+const CLI_REJECTED_CALLS_MESSAGE = "The Claude CLI kept turning down the model's tool calls, so the step was stopped. Try again, or pick a different model in Settings.";
 const LEAKED_TOOL_CALL_MESSAGE = "The reply came back as raw tool text instead of a real tool call, so it was not shown. Send your message again to retry.";
 
 // Only transport/protocol failures with no newly admitted work are replayable.
@@ -154,7 +163,8 @@ class ClaudeTurn {
 	private readonly contentIndexes = new Map<number, number>();
 	private readonly partialJson = new Map<number, string>();
 	private readonly toolBlocks = new Map<number, ToolCall>();
-	private readonly intents: ToolCall[] = [];
+	private intents: ToolCall[] = [];
+	private messages = 0;
 	started = false;
 	finished = false;
 
@@ -170,6 +180,15 @@ class ClaudeTurn {
 
 		switch (event.type) {
 			case "messageStart":
+				// A second message inside one turn means the CLI turned a tool batch down and the model is
+				// trying again: the earlier batch is dead, so its calls and half-read arguments are dropped.
+				if (this.messages++ > 0) {
+					this.intents = [];
+					this.toolBlocks.clear();
+					this.partialJson.clear();
+					this.contentIndexes.clear();
+					this.output.stopReason = "pending";
+				}
 				this.updateUsage(event.usage);
 				this.start();
 				return;
@@ -438,6 +457,11 @@ class ClaudeProcess implements LiveProcess {
 	private sourceComplete = false;
 	private admitted: PendingToolCall[] = [];
 	private readonly cancelledIds = new Set<string>();
+	/** Every call the bridge admitted in this process: the CLI's results for these are the bridge's business. */
+	private readonly admittedIds = new Set<string>();
+	/** Calls the CLI answered with an error itself, before they reached the bridge. */
+	private readonly rejectedIds = new Set<string>();
+	private rejections = 0;
 	private pendingError: string | undefined;
 	private contextWindow: number | undefined;
 	private contextProbe: ContextWindowProbe | undefined;
@@ -451,6 +475,7 @@ class ClaudeProcess implements LiveProcess {
 		readonly sessionId: string | undefined,
 		private readonly configuration: unknown,
 		private conversation: unknown[],
+		private readonly recorder?: ClaudeCliRecorder,
 	) {}
 
 	start(stdinLine: string, signal: AbortSignal | undefined): void {
@@ -469,6 +494,7 @@ class ClaudeProcess implements LiveProcess {
 			(tokens) => { this.contextWindow = tokens; this.turn.setContextWindow(tokens); },
 		);
 		createInterface({ input: this.child.stdout }).on("line", (line) => {
+			this.recorder?.line(line);
 			try { this.handleLine(line); }
 			catch { this.fail("claude CLI emitted malformed stream output"); }
 		});
@@ -515,6 +541,7 @@ class ClaudeProcess implements LiveProcess {
 	}
 
 	fail(message: string): void {
+		this.recorder?.note(`failed: ${message}`);
 		// Once Pi owns a call, keep its result (including a learner's answer) in
 		// history and replay it on the next continuation. Do not poison that
 		// continuation with an error from a CLI that has already abandoned it.
@@ -556,6 +583,8 @@ class ClaudeProcess implements LiveProcess {
 			calls.push(intent);
 		}
 		this.sourceCalls = this.sourceCalls.filter((call) => !pending.some((admitted) => admitted.id === call.id));
+		this.rejections = 0;
+		for (const call of pending) this.admittedIds.add(call.id);
 		this.admitted = pending;
 		this.toolCallIds = pending.map((call) => call.id);
 		this.turn.admit(calls);
@@ -582,9 +611,7 @@ class ClaudeProcess implements LiveProcess {
 		const event = parseCliLine(line);
 		if (!event) return;
 		if (event.type === "toolResults") {
-			if (event.ids.some((id) => this.sourceCalls.some((call) => call.id === id))) {
-				this.fail("claude CLI refused a harness tool call before MCP admission");
-			}
+			this.handleCliToolResults(event.ids, event.errorIds);
 			return;
 		}
 		// Moving on before held calls were answered means the CLI did not
@@ -606,9 +633,33 @@ class ClaudeProcess implements LiveProcess {
 				this.fail("claude CLI emitted an invalid tool batch");
 				return;
 			}
-			this.sourceCalls = intents.filter((call) => !this.cancelledIds.has(call.id));
-			this.sourceComplete = true;
+			this.sourceCalls = intents.filter((call) => !this.cancelledIds.has(call.id) && !this.rejectedIds.has(call.id));
+			// Every call turned down by the CLI: nothing to wait for, the model's next message is its retry.
+			this.sourceComplete = this.sourceCalls.length > 0;
 			this.flushAdmissions();
+		}
+	}
+
+	/**
+	 * The CLI answered tool calls on its own. A call it answered with an error before the bridge ever saw it
+	 * (arguments it could not read or that failed its schema check) was never run, so it is dropped and the
+	 * model's retry is followed. A call answered with a success, or too many rejections in a row, is a fault.
+	 */
+	private handleCliToolResults(ids: string[], errorIds: string[]): void {
+		const intentIds = new Set([...this.turn.getIntents(), ...this.sourceCalls].map((call) => call.id));
+		for (const id of ids) {
+			if (this.admittedIds.has(id) || this.rejectedIds.has(id) || !intentIds.has(id)) continue;
+			if (!errorIds.includes(id)) {
+				if (this.sourceCalls.some((call) => call.id === id)) this.fail("claude CLI refused a harness tool call before MCP admission");
+				continue;
+			}
+			this.rejectedIds.add(id);
+			this.sourceCalls = this.sourceCalls.filter((call) => call.id !== id);
+			this.recorder?.note(`the CLI answered call ${id} with an error before the bridge saw it; following the model's retry`);
+			if (++this.rejections > MAX_CLI_REJECTED_CALLS) {
+				this.fail(CLI_REJECTED_CALLS_MESSAGE);
+				return;
+			}
 		}
 	}
 
@@ -713,7 +764,7 @@ async function startProcess(
 		return;
 	}
 
-	cliProcess = new ClaudeProcess(child, bridge, files, turn, owner, options?.sessionId, configuration, structuredClone(conversationForReuse(context.messages)));
+	cliProcess = new ClaudeProcess(child, bridge, files, turn, owner, options?.sessionId, configuration, structuredClone(conversationForReuse(context.messages)), claudeCliRecorder(options?.sessionId, model.id));
 	cliProcess.start(toStreamJsonLine(input.userContent), options?.signal);
 }
 

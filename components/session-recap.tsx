@@ -53,6 +53,10 @@ export function useSessionRecap(chatId: string, enabled: boolean) {
 	const [error, setError] = useState<string | null>(null);
 	const [posting, setPosting] = useState(false);
 	const alive = useRef(true);
+	// A second click on "Write recap" before the first request returns is the
+	// same click: the server would answer it "already being written", which
+	// then showed as a red error while the run was going fine.
+	const writeInFlight = useRef(false);
 
 	const refresh = useCallback(async () => {
 		try {
@@ -82,6 +86,10 @@ export function useSessionRecap(chatId: string, enabled: boolean) {
 
 	const post = useCallback(
 		async (action: "write" | "stop" | "dismiss"): Promise<void> => {
+			if (action === "write") {
+				if (writeInFlight.current) return;
+				writeInFlight.current = true;
+			}
 			setPosting(true);
 			setError(null);
 			try {
@@ -99,6 +107,7 @@ export function useSessionRecap(chatId: string, enabled: boolean) {
 			} catch (err) {
 				setError(`That didn't work: ${err instanceof Error ? err.message : String(err)}`);
 			} finally {
+				if (action === "write") writeInFlight.current = false;
 				if (alive.current) setPosting(false);
 			}
 		},

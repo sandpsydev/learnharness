@@ -87,7 +87,7 @@ describe("LibraryView", () => {
 		assert.match(html, /data-testid="library-pending-0"/);
 		assert.match(html, /data-testid="library-pending-1"/);
 		assert.match(html, /Text only — fast and free/);
-		assert.match(html, /ChatGPT vision describes image-heavy pages — slower, uses your ChatGPT Plus quota/);
+		assert.match(html, /AI vision describes image-heavy pages — slower, uses your AI plan(?:'|&#x27;)s quota/);
 		assert.match(html, /Import 2 PDFs/);
 		assert.match(tagOf(html, "library-mode-text-0"), /checked/);
 		assert.ok(!/checked/.test(tagOf(html, "library-mode-vision-0")));
@@ -150,7 +150,7 @@ describe("helpers", () => {
 	it("progressLabel reads the phase; a message wins (model download line)", () => {
 		assert.equal(progressLabel({ progress: { phase: "queued", done: 0, total: 9 } }), "Waiting for its turn…");
 		assert.equal(progressLabel({ progress: { phase: "reading", done: 5, total: 50 } }), "Reading pages 5 / 50");
-		assert.equal(progressLabel({ progress: { phase: "describing", done: 2, total: 8 } }), "ChatGPT is describing image-heavy pages 2 / 8");
+		assert.equal(progressLabel({ progress: { phase: "describing", done: 2, total: 8 } }), "The vision model is describing image-heavy pages 2 / 8");
 		assert.equal(progressLabel({ progress: { phase: "embedding", done: 0, total: 8, message: "Downloading the search model (one time, ~35 MB): 40%" } }), "Downloading the search model (one time, ~35 MB): 40%");
 		assert.equal(progressLabel({}), "Indexing…");
 	});

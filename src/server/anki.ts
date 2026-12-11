@@ -22,6 +22,7 @@ import { runAnkiMaker, chunkMaterial, dedupeByFront } from "../agent/subagents/a
 import { withBgLlmSlot } from "../agent/subagents/bg-llm-semaphore.ts";
 import { ROLE_SLOT, ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
+import { readSettingsWithModelDefaults } from "./model-defaults.ts";
 import {
 	AnkiConnectError,
 	AnkiUnavailableError,
@@ -439,7 +440,7 @@ export const anki = createAnkiService({
 	chatStore: stores.chatStore,
 	graphStore: stores.graphStore,
 	engine: () => {
-		const spec = resolveRoleSpec("extractor", stores.settingsStore.readSettings());
+		const spec = resolveRoleSpec("extractor", readSettingsWithModelDefaults());
 		return spec ? piEngineForSpec(spec) : undefined;
 	},
 	providerKeyMissing: (provider) => !providerKeyPresent(provider),

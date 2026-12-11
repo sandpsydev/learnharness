@@ -6,7 +6,7 @@ import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
 import { titleFromPrompt } from "../core/contracts.ts";
 import { graphRevision } from "./graph.ts";
-import { readSettings } from "../store/settings.ts";
+import { readSettingsWithModelDefaults } from "./model-defaults.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
@@ -35,7 +35,7 @@ export { titleFromPrompt };
  *  flow's). Shared by POST /api/chats and the capture inbox's "start a session". */
 export function createStampedChat(title: string, kind?: "practice") {
 	const chat = stores.chatStore.createChat(title, kind);
-	const strong = readSettings()?.models?.strong;
+	const strong = readSettingsWithModelDefaults()?.models?.strong;
 	if (strong?.model) {
 		stores.chatStore.saveSettings(chat.id, {
 			model: { provider: strong.model.provider, id: strong.model.id },

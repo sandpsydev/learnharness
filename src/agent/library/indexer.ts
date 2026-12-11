@@ -123,7 +123,7 @@ export async function indexPdfBook(deps: IndexerDeps, bookId: string): Promise<v
 		if (book.mode === "vision") {
 			const picks = pickVisionPages(read.pages);
 			if (!deps.vision) {
-				visionNotice = "ChatGPT vision wasn't available, so image-heavy pages were indexed as text only.";
+				visionNotice = "AI vision wasn't available, so image-heavy pages were indexed as text only.";
 			} else if (picks.length > 0) {
 				report({ phase: "describing", done: 0, total: picks.length }, true);
 				const result = await describePages({
@@ -152,7 +152,7 @@ export async function indexPdfBook(deps: IndexerDeps, bookId: string): Promise<v
 				error:
 					book.mode === "vision"
 						? "No readable text was found in this PDF, and no page could be described."
-						: "No text was found in this PDF — it may be scanned images. Remove it and import again with “ChatGPT vision describes image-heavy pages”.",
+						: "No text was found in this PDF — it may be scanned images. Remove it and import again with “AI vision describes image-heavy pages”.",
 			});
 			return;
 		}

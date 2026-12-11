@@ -51,6 +51,7 @@ import {
 import type { GraphStore, LibraryStore, ReviewStore, VerifyStore } from "../core/ports.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError, ROLE_SLOT, type UserSettings } from "../core/settings.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
+import { readSettingsWithModelDefaults } from "./model-defaults.ts";
 import { vaultProblem } from "../store/obsidian-vault.ts";
 import { reviewStore } from "../store/review.ts";
 import { providerKeyPresent } from "./keys.ts";
@@ -423,11 +424,11 @@ export const reviewService = createReviewService({
 	readSettings: () => stores.settingsStore.readSettings(),
 	// Learner-triggered, so a foreground engine (not a background run).
 	engine: () => {
-		const spec = resolveRoleSpec("scriptwriter", stores.settingsStore.readSettings());
+		const spec = resolveRoleSpec("scriptwriter", readSettingsWithModelDefaults());
 		return spec ? piEngineForSpec(spec, false) : undefined;
 	},
 	diagramEngine: () => {
-		const spec = resolveRoleSpec("visualMaker", stores.settingsStore.readSettings());
+		const spec = resolveRoleSpec("visualMaker", readSettingsWithModelDefaults());
 		if (!spec || !providerKeyPresent(spec.provider)) return undefined;
 		try {
 			return piEngineForSpec(spec, false);

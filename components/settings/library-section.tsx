@@ -5,8 +5,8 @@
  *
  * - PDFs are COPIED into the app's data dir by the server, one index per
  *   book, so moving or renaming the originals never breaks a citation.
- * - Per PDF, at import: "text only" (fast, free) or "ChatGPT vision describes
- *   image-heavy pages" (slower, uses the ChatGPT Plus quota).
+ * - Per PDF, at import: "text only" (fast, free) or "AI vision describes
+ *   image-heavy pages" (slower, uses the AI plan's quota).
  * - "Import SlideScribe note": pick the lecture's .md; if its PDF isn't
  *   picked too, the section asks for the file the note names (`source_pdf`).
  * - A progress bar per book while it indexes; the list polls once a second
@@ -38,7 +38,7 @@ export function progressLabel(book: Pick<LibraryBook, "progress">): string {
 		case "reading":
 			return `Reading pages${counts}`;
 		case "describing":
-			return `ChatGPT is describing image-heavy pages${counts}`;
+			return `The vision model is describing image-heavy pages${counts}`;
 		case "embedding":
 			return `Building the search index${counts}`;
 		case "finishing":
@@ -156,7 +156,7 @@ export function BookAnkiControl({ book, onMakeCards }: { book: LibraryBook; onMa
 }
 
 const MODE_TEXT = "Text only — fast and free";
-const MODE_VISION = "ChatGPT vision describes image-heavy pages — slower, uses your ChatGPT Plus quota";
+const MODE_VISION = "AI vision describes image-heavy pages — slower, uses your AI plan's quota";
 
 export function LibraryView(props: LibraryViewProps) {
 	const { listing, pending } = props;

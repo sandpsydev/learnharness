@@ -21,6 +21,7 @@ import { getGraph, learnerTaggedIds, upgradeToPharmacology } from "../core/graph
 import type { GraphStore } from "../core/ports.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
+import { readSettingsWithModelDefaults } from "./model-defaults.ts";
 import { pharmacologyBackfillStore, type PharmacologyBackfillStore } from "../store/pharmacology-backfill.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { stores } from "./stores.ts";
@@ -151,7 +152,7 @@ export const pharmacologyBackfill = createPharmacologyBackfill({
 	graphStore: stores.graphStore,
 	progress: pharmacologyBackfillStore,
 	engine: () => {
-		const spec = resolveRoleSpec("placer", stores.settingsStore.readSettings());
+		const spec = resolveRoleSpec("placer", readSettingsWithModelDefaults());
 		return spec ? piEngineForSpec(spec) : undefined;
 	},
 	providerKeyMissing: (provider) => !providerKeyPresent(provider),

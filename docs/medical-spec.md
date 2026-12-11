@@ -308,7 +308,7 @@ Wave A (parallel): `med-prompts`, `med-graph-tags`, `med-library`, `med-verify-a
 Owner constraint: **no paid API keys**; run on existing subscriptions (Claude Pro, ChatGPT Plus, Google AI Pro).
 
 - **ChatGPT Plus → every model role inside the app** (teacher, prober, practice, extraction, researcher, vision, organizer, scriptwriter), via the app's native ChatGPT sign-in. Usage counts against the Plus plan's limits.
-- **Claude Pro → building only** (Claude Code). The app has no Claude-subscription sign-in.
+- **Claude Max → building, and every model role inside the app when there is no ChatGPT sign-in**, through the installed Claude Code CLI signed in with the owner's own Claude account (Settings → Providers → Claude Code). The app has no Claude sign-in of its own and never touches Claude Code's stored login.
 - **Google AI Pro → not used by the app** (no API access; the app's Google provider needs a Gemini API key).
 - **Embeddings:** local model (Phase 6); the graph itself needs none.
 - **Free, no-payment services:** Tavily free-tier key for web search; PubMed / Europe PMC need no key.

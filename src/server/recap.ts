@@ -32,6 +32,7 @@ import { OBSIDIAN_APP_FOLDER } from "../core/obsidian.ts";
 import type { RecapStore } from "../core/ports.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError, ROLE_SLOT, type UserSettings } from "../core/settings.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
+import { readSettingsWithModelDefaults } from "./model-defaults.ts";
 import { assembleTranscript, figureAssetName, sessionDateOf, transcriptTooLong, type RecapFigureSource, type ValidatedTopic } from "../core/session-recap.ts";
 import { vaultProblem } from "../store/obsidian-vault.ts";
 import { recapStore } from "../store/recaps.ts";
@@ -355,7 +356,7 @@ async function realDrawDiagram(brief: string, engine: PiEngine, signal: AbortSig
 
 /** An engine for a role, or undefined when the slot is empty, its key is gone, or it can't be built. */
 function optionalEngine(role: "figureFinder" | "visualMaker"): PiEngine | undefined {
-	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
+	const spec = resolveRoleSpec(role, readSettingsWithModelDefaults());
 	if (!spec || !providerKeyPresent(spec.provider)) return undefined;
 	try {
 		return piEngineForSpec(spec, false);
@@ -376,7 +377,7 @@ export const recapService = createRecapService({
 	readSettings: () => stores.settingsStore.readSettings(),
 	// Learner-triggered, so a foreground engine (not a background run).
 	engine: () => {
-		const spec = resolveRoleSpec("recapWriter", stores.settingsStore.readSettings());
+		const spec = resolveRoleSpec("recapWriter", readSettingsWithModelDefaults());
 		return spec ? piEngineForSpec(spec, false) : undefined;
 	},
 	providerKeyMissing: (provider) => !providerKeyPresent(provider),

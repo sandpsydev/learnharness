@@ -16,6 +16,7 @@ import { settingsStore } from "../store/settings.ts";
 import { verifyStore } from "../store/verify.ts";
 import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
 import { syncCustomProvider } from "./custom-provider.ts";
+import { readSettingsWithModelDefaults } from "./model-defaults.ts";
 /** The wired adapters. Satisfies core/graph.ts's GraphDeps structurally. */
 export const stores = {
 	chatStore,
@@ -39,7 +40,7 @@ export type Stores = typeof stores;
  * no caching layer (stale toggles after a settings PUT would be worse).
  */
 export function effectiveSettings(): EffectiveSettings {
-	return resolveSettings(settingsStore.readSettings());
+	return resolveSettings(readSettingsWithModelDefaults());
 }
 
 // Boot: register the custom endpoint (when configured) into piModels(); the

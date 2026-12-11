@@ -1,7 +1,7 @@
 /**
  * THE LIBRARY'S VISION PASS (medical fork, Phase 6): for the image-heavy
  * pages of a PDF the learner chose to describe at import, render the page and
- * ask the vision model (the app's ChatGPT sign-in, via the vision slot) what
+ * ask the vision model (the vision slot's model, whichever sign-in it runs on) what
  * the extracted text is missing — the figure, the diagram, the table, the
  * radiograph. The description is stored with the page, marked as AI-written
  * and unverified (core/library.ts VISION_HEADING).

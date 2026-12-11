@@ -36,6 +36,7 @@ import {
 import type { GraphStore } from "../core/ports.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError, ROLE_SLOT } from "../core/settings.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
+import { readSettingsWithModelDefaults } from "./model-defaults.ts";
 import { organizerHistoryStore } from "../store/organizer-history.ts";
 import { placementStore } from "../store/placements.ts";
 import { graphRevision } from "./graph.ts";
@@ -194,7 +195,7 @@ export const graphOrganizer = createGraphOrganizer({
 	// A foreground engine: the learner just asked for this, so it is not a
 	// background run (those wait on the subscription's background opt-in).
 	engine: () => {
-		const spec = resolveRoleSpec("organizer", stores.settingsStore.readSettings());
+		const spec = resolveRoleSpec("organizer", readSettingsWithModelDefaults());
 		return spec ? piEngineForSpec(spec, false) : undefined;
 	},
 	providerKeyMissing: (provider) => !providerKeyPresent(provider),

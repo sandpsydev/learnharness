@@ -208,6 +208,34 @@ export interface ModelsSettings {
 	vision?: ModelSlot;
 }
 
+/** THE CLAUDE DEFAULTS (Claude-only mapping): what each slot runs when the
+ *  learner has not picked a model for it AND no ChatGPT sign-in is present
+ *  (server/model-defaults.ts decides when). Strong and vision get the
+ *  strongest Claude model: strong carries the teacher, prober, organizer,
+ *  scriptwriter and recap writer; vision carries the visual maker, figure
+ *  finder and the library's page-description pass. Cheap gets the lighter
+ *  Sonnet: researcher, demo builder, extractor (also the Anki generator),
+ *  auditor and placer. Thinking levels stay unset (the engine's default
+ *  order picks). A slot the learner picked by hand is never replaced. */
+export const CLAUDE_DEFAULT_SLOTS: Readonly<Record<ModelSlotName, { model: { provider: string; id: string } }>> = {
+	strong: { model: { provider: CLAUDE_CODE_PROVIDER, id: "opus" } },
+	cheap: { model: { provider: CLAUDE_CODE_PROVIDER, id: "sonnet" } },
+	vision: { model: { provider: CLAUDE_CODE_PROVIDER, id: "opus" } },
+};
+
+/** The models section with every slot that names no model filled from the
+ *  Claude defaults. Pure; a slot with a model (a hand pick) passes through
+ *  untouched, and a level-only slot keeps its level over the default model. */
+export function withClaudeDefaultSlots(models: ModelsSettings | undefined): ModelsSettings {
+	const out: ModelsSettings = { ...models };
+	for (const name of MODEL_SLOTS) {
+		const slot = models?.[name];
+		if (slot?.model) continue;
+		out[name] = { ...slot, model: { ...CLAUDE_DEFAULT_SLOTS[name].model } };
+	}
+	return out;
+}
+
 // ─── Custom OpenAI-compatible endpoint ───────────────────────────────────────
 // ONE user-configured OpenAI-compatible server (vLLM / Ollama / a proxy). It is
 // one more provider in the Keys list, keyed by a base URL instead of an env var.

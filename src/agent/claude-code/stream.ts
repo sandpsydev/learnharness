@@ -78,7 +78,7 @@ const NOT_SIGNED_IN_ERROR = "authentication_failed";
  * that keeps failing is stopped after this many such answers in a row, so it cannot loop on its own cost.
  */
 const MAX_CLI_REJECTED_CALLS = 3;
-const CLI_REJECTED_CALLS_MESSAGE = "The model kept sending tool calls with broken arguments and the Claude CLI turned them down, so the step was stopped. Try again, or pick a different model in Settings.";
+const CLI_REJECTED_CALLS_MESSAGE = "The Claude CLI kept turning down the model's tool calls, so the step was stopped. Try again, or pick a different model in Settings.";
 const LEAKED_TOOL_CALL_MESSAGE = "The reply came back as raw tool text instead of a real tool call, so it was not shown. Send your message again to retry.";
 
 // Only transport/protocol failures with no newly admitted work are replayable.

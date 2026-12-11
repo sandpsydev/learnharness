@@ -451,7 +451,7 @@ test("repeated unsupported native intent retries once, then fails without execut
 const deniedCall: ToolUse = { id: "toolu_rejected", name: "read", arguments: { path: "a" } };
 const refusedScenario = [
 	...toToolUseMessage([deniedCall]),
-	JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: deniedCall.id, is_error: true, content: "Permission denied" }] } }),
+	JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: deniedCall.id, content: "Permission denied" }] } }),
 	HOLD,
 ];
 const nativeScenario = [
@@ -462,7 +462,7 @@ const nativeScenario = [
 
 for (const [kind, failure] of [
 	["native discovery", nativeScenario],
-	["refusal before admission", refusedScenario],
+	["a CLI answer of its own before admission", refusedScenario],
 	["moving on before admission", [...toToolUseMessage([deniedCall]), ...textScenario("premature reply"), HOLD]],
 ] as const) test(`${kind} recovers once in the same message with the original learner answer`, async (t) => {
 	const stdinDir = mkdtempSync(join(tmpdir(), "claude-retry-input-"));
@@ -924,7 +924,7 @@ test("a model that keeps sending calls the CLI turns down is stopped with a plai
 	];
 	const { runClaude, calls } = createFakeRun(t, [...[1, 2, 3, 4].flatMap(rejected), HOLD]);
 	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })));
-	assert.match(getErrorMessage(events) ?? "", /broken arguments and the Claude CLI turned them down/);
+	assert.match(getErrorMessage(events) ?? "", /Claude CLI kept turning down the model's tool calls/);
 	assert.equal(calls.length, 1, "this is not replayed: the model already had its chances");
 	await Promise.all(calls.map(assertCleanedUp));
 });
@@ -1002,10 +1002,15 @@ test("a tool result arriving late but before the idle timeout still continues th
 });
 
 test("CLI denial cannot execute a tool in the native Pi loop", async (t) => {
-	const read: ToolUse = { id: "toolu_denied", name: "read", arguments: { path: "a" } };
-	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([read]), JSON.stringify({ type: "user", message: { content: [
-		{ type: "tool_result", tool_use_id: read.id, is_error: true, content: "Denied by managed policy" },
-	] } }), HOLD]);
+	// A policy denial is answered by the CLI itself, so the model tries again; a model that keeps
+	// asking is stopped after the cap, and nothing it asked for is ever handed to the agent.
+	const denials = Array.from({ length: 4 }, (_, i): string[] => {
+		const read: ToolUse = { id: `toolu_denied_${i}`, name: "read", arguments: { path: "a" } };
+		return [...toToolUseMessage([read]), JSON.stringify({ type: "user", message: { content: [
+			{ type: "tool_result", tool_use_id: read.id, is_error: true, content: "Denied by managed policy" },
+		] } })];
+	}).flat();
+	const { runClaude, calls } = createFakeRun(t, [...denials, HOLD]);
 	let executed = 0;
 	const agent = new Agent({ initialState: { model: getModel(), tools: [{
 		name: "read", label: "Read", description: "Read", parameters: Type.Object({ path: Type.String() }),
@@ -1016,8 +1021,8 @@ test("CLI denial cannot execute a tool in the native Pi loop", async (t) => {
 	const last = agent.state.messages.at(-1);
 	assert.ok(last?.role === "assistant");
 	assert.equal(last.stopReason, "error");
-	assert.match(last.errorMessage ?? "", /refused.*before MCP admission/);
-	assert.equal(calls.length, 2);
+	assert.match(last.errorMessage ?? "", /Claude CLI kept turning down the model's tool calls/);
+	assert.equal(calls.length, 1);
 	await Promise.all(calls.map(assertCleanedUp));
 });
 

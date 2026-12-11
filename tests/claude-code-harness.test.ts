@@ -332,7 +332,7 @@ for (const toolName of ["ask_user_question", "quiz"] as const) for (const failur
 	const toolMessage = question.slice(0, callIndex);
 	const rejectedId = "toolu_refused_after_answer";
 	const refused = toolMessage.map((line) => line.replaceAll(ASK_ID, rejectedId));
-	refused.push(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: rejectedId, is_error: true, content: "Invalid arguments" }] } }));
+	refused.push(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: rejectedId, content: "Invalid arguments" }] } }));
 	const unexpected = failure === "native" ? [
 		streamEvent({ type: "message_start", message: { usage: {} } }),
 		streamEvent({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_native", name: "ToolSearch", input: {} } }),

@@ -15,7 +15,8 @@ export type CliEvent =
 	| { type: "messageStop" }
 	| { type: "assistantError"; error: string; text: string }
 	| { type: "resultError"; text: string }
-	| { type: "toolResults"; ids: string[] };
+	/** The CLI answered tool calls itself. `errorIds` are the ones it answered with an error (is_error). */
+	| { type: "toolResults"; ids: string[]; errorIds: string[] };
 
 type RawUsage = {
 	input_tokens?: number | null;
@@ -47,7 +48,7 @@ type RawCliLine = {
 	type?: string;
 	event?: RawStreamEvent;
 	error?: string | null;
-	message?: { content?: { type: string; text?: string; tool_use_id?: string }[] };
+	message?: { content?: { type: string; text?: string; tool_use_id?: string; is_error?: boolean }[] };
 	is_error?: boolean;
 	result?: string;
 	subtype?: string;
@@ -174,8 +175,8 @@ export function parseCliLine(text: string): CliEvent | null {
 
 		case "user": {
 			const blocks = Array.isArray(line.message?.content) ? line.message.content : [];
-			const ids = blocks.flatMap((block) => block.type === "tool_result" && typeof block.tool_use_id === "string" ? [block.tool_use_id] : []);
-			return ids.length ? { type: "toolResults", ids } : null;
+			const results = blocks.flatMap((block) => block.type === "tool_result" && typeof block.tool_use_id === "string" ? [{ id: block.tool_use_id, isError: block.is_error === true }] : []);
+			return results.length ? { type: "toolResults", ids: results.map((r) => r.id), errorIds: results.filter((r) => r.isError).map((r) => r.id) } : null;
 		}
 
 		case "result":

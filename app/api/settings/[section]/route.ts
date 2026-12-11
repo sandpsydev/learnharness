@@ -42,6 +42,7 @@ import {
 	readSettingsRecord,
 	validateChatSettings,
 	validateModelsSettings,
+	vaultProblem,
 	writeSettingsRecord,
 	type SettingsBodyResult,
 } from "@/src/server";
@@ -85,6 +86,14 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 		if (!verdict.ok) {
 			return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 		}
+	}
+	// A vault folder is checked when it is saved, so a path that cannot work (the
+	// home folder, a file, a folder that is not there) is refused with the reason
+	// instead of being kept and failing quietly on every sync.
+	if (section === "obsidian") {
+		const vaultPath = (parsed.settings as { vaultPath?: string }).vaultPath;
+		const problem = vaultPath === undefined ? null : vaultProblem(vaultPath);
+		if (problem) return Response.json({ error: problem }, { status: 400 });
 	}
 	if (section === "agent") {
 		// Orphan-heal (contract fix, interlude 2026-09-26): an ON switch

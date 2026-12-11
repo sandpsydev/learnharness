@@ -117,3 +117,27 @@ export function providerEventNote(chatId: string, context: string, text: string)
 	if (!providerEventsEnabled()) return;
 	writeLine(fileFor(chatId), { ctx: context, note: text });
 }
+
+/**
+ * The Claude Code CLI recorder: the CLI is not a pi adapter, so pi's observer never
+ * sees it. One JSONL file per CLI session id under the same folder, holding every raw
+ * line the CLI printed plus run notes (why a run was failed). undefined when disabled.
+ */
+export interface ClaudeCliRecorder {
+	line(text: string): void;
+	note(text: string): void;
+}
+
+export function claudeCliRecorder(sessionId: string | undefined, model: string): ClaudeCliRecorder | undefined {
+	if (!providerEventsEnabled()) return undefined;
+	const file = fileFor(`claude-cli-${sessionId ?? "no-session"}`);
+	writeLine(file, { ctx: "claude-cli", model, note: "process started" });
+	return {
+		line: (text) => {
+			let event: unknown = text;
+			try { event = JSON.parse(text); } catch { /* keep the raw text */ }
+			writeLine(file, { ctx: "claude-cli", event: encodeEvent(event) });
+		},
+		note: (text) => writeLine(file, { ctx: "claude-cli", note: text }),
+	};
+}

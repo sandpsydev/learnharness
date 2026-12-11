@@ -38,6 +38,9 @@ import type { GraphStore, PlacementStore, RecapStore, ReviewStore } from "../cor
 import { recapStem, renderRecapNote, sessionFacts } from "../core/session-recap.ts";
 import type { UserSettings } from "../core/settings.ts";
 import { createVault, VaultError, vaultProblem } from "../store/obsidian-vault.ts";
+
+// Settings checks a vault folder when it is saved (app/api/settings/[section]).
+export { vaultProblem };
 import { placementStore } from "../store/placements.ts";
 import { recapStore } from "../store/recaps.ts";
 import { reviewStore } from "../store/review.ts";

@@ -836,7 +836,47 @@ test("unadmitted tool intent never becomes an executable call", async (t) => {
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
-test("a CLI-rejected malformed call is not exposed for execution", async (t) => {
+/** The CLI's own answer to a tool call it will not send on: the call never reaches the bridge. */
+function cliToolError(id: string, text: string): string {
+	return JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: text }] } });
+}
+
+function toolUseBlock(index: number, id: string, name: string, json: string): string[] {
+	return [
+		streamEvent({ type: "content_block_start", index, content_block: { type: "tool_use", id, name: `mcp__learnharness__${name}`, input: {} } }),
+		streamEvent({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: json } }),
+		streamEvent({ type: "content_block_stop", index }),
+	];
+}
+
+test("the CLI sending back a malformed call to the model is its own retry, not a failed turn (recorded: Sonnet wrote broken recap JSON)", async (t) => {
+	const readA: ToolUse = { id: "toolu_retry_ok", name: "read", arguments: { path: "a" } };
+	const { runClaude, calls } = createFakeRun(t, [
+		streamEvent({ type: "message_start", message: { usage: {} } }),
+		// Block 1: the arguments broke off into tag syntax, so the CLI answers it itself, before the message ends.
+		...toolUseBlock(0, "toolu_garbled", "read", '{"path": "a", "note": \n<parameter name="text">broken,,0}'),
+		cliToolError("toolu_garbled", "<tool_use_error>InputValidationError: mcp__learnharness__read was called with input that could not be parsed as JSON.</tool_use_error>"),
+		// Block 2: an empty call, refused by the CLI's own schema check after the message ends.
+		...toolUseBlock(0, "toolu_empty", "read", "{}"),
+		streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
+		streamEvent({ type: "message_stop" }),
+		cliToolError("toolu_empty", 'Validation failed for tool "read":\n  - path: must have required property path'),
+		// The model tries again with a good call.
+		...toToolUseMessage([readA]),
+		callTool(readA),
+		REPLY,
+	]);
+	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] }), { sessionId: SESSION_ID }));
+
+	const last = getLastEvent(events);
+	assert.equal(last.type, "done", last.type === "error" ? last.error.errorMessage : undefined);
+	const done = last.type === "done" ? last.message : undefined;
+	const calls_ = done?.content.filter((block) => block.type === "toolCall") ?? [];
+	assert.deepEqual(calls_.map((call) => (call.type === "toolCall" ? call.id : "")), ["toolu_retry_ok"], "only the good call is handed over");
+	assert.equal(calls.length, 1, "no second process was needed");
+});
+
+test("a CLI-rejected malformed call is never exposed for execution; the model's next message goes on", async (t) => {
 	const { runClaude, calls } = createFakeRun(t, [
 		streamEvent({ type: "message_start", message: { usage: {} } }),
 		streamEvent({
@@ -849,13 +889,43 @@ test("a CLI-rejected malformed call is not exposed for execution", async (t) => 
 		streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
 		streamEvent({ type: "message_stop" }),
 		JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_bad_json", is_error: true, content: "invalid arguments" }] } }),
-		HOLD,
+		REPLY,
 	]);
 
 	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })));
 	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	const last = getLastEvent(events);
+	assert.equal(last.type, "done", last.type === "error" ? last.error.errorMessage : undefined);
+	assert.equal(calls.length, 1, "one process: no replay was needed");
+	await assertCleanedUp(getOnlyCall(calls));
+});
+
+test("a CLI that answers a harness call with a success of its own is still a fault", async (t) => {
+	const readA: ToolUse = { id: "toolu_native_ok", name: "read", arguments: { path: "a" } };
+	const { runClaude, calls } = createFakeRun(t, [
+		...toToolUseMessage([readA]),
+		JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: readA.id, content: "ran it myself" }] } }),
+		HOLD,
+	]);
+	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })));
 	assert.match(getErrorMessage(events) ?? "", /refused.*before MCP admission/);
-	assert.equal(calls.length, 2);
+	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	assert.equal(calls.length, 2, "replayed once, then failed");
+	await Promise.all(calls.map(assertCleanedUp));
+});
+
+test("a model that keeps sending calls the CLI turns down is stopped with a plain message", async (t) => {
+	const rejected = (n: number) => [
+		streamEvent({ type: "message_start", message: { usage: {} } }),
+		...toolUseBlock(0, `toolu_bad_${n}`, "read", "{broken"),
+		streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
+		streamEvent({ type: "message_stop" }),
+		cliToolError(`toolu_bad_${n}`, "<tool_use_error>InputValidationError: could not be parsed as JSON</tool_use_error>"),
+	];
+	const { runClaude, calls } = createFakeRun(t, [...[1, 2, 3, 4].flatMap(rejected), HOLD]);
+	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })));
+	assert.match(getErrorMessage(events) ?? "", /broken arguments and the Claude CLI turned them down/);
+	assert.equal(calls.length, 1, "this is not replayed: the model already had its chances");
 	await Promise.all(calls.map(assertCleanedUp));
 });
 

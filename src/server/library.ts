@@ -3,7 +3,7 @@
  * Settings → Library and the agents' library tools. It owns the import
  * runs — validate, copy into the data dir, then index in the background one
  * book at a time — and wires the pieces that live in other layers: the fs
- * store, the local embedder, the ChatGPT vision engine, and the searcher the
+ * store, the local embedder, the vision engine, and the searcher the
  * tools read through.
  *
  * One writer: only this module's runs write a book's index files. Runs are
@@ -22,6 +22,7 @@ import type { LibraryToolContext } from "../agent/tools/library.ts";
 import type { LibraryBook, LibraryListing } from "../core/contracts.ts";
 import { parseSlideScribeNote, type LibraryEmbedder } from "../core/library.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
+import { readSettingsWithModelDefaults } from "./model-defaults.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { stores } from "./stores.ts";
 
@@ -53,7 +54,7 @@ const searcher: LibraryReader = createLibrarySearcher({
 
 /** Is the vision pass runnable right now? (The vision slot's model + its sign-in.) */
 function visionStatus(): { available: boolean; reason?: string } {
-	const spec = resolveRoleSpec("pdfReader", stores.settingsStore.readSettings());
+	const spec = resolveRoleSpec("pdfReader", readSettingsWithModelDefaults());
 	if (!spec) return { available: false, reason: "No vision model is set — choose one in Settings → Agent." };
 	if (!providerKeyPresent(spec.provider)) {
 		return { available: false, reason: "The vision model's provider isn't signed in — connect it in Settings → Providers." };
@@ -63,7 +64,7 @@ function visionStatus(): { available: boolean; reason?: string } {
 
 function visionDeps(): IndexerDeps["vision"] {
 	if (!visionStatus().available) return null;
-	const spec = resolveRoleSpec("pdfReader", stores.settingsStore.readSettings());
+	const spec = resolveRoleSpec("pdfReader", readSettingsWithModelDefaults());
 	if (!spec) return null;
 	try {
 		return { engine: piEngineForSpec(spec, true), headless: getHeadless() };

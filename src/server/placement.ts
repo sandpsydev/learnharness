@@ -32,6 +32,7 @@ import { applyPlacerProposals, fallbackProposal, placementView, revertRunLines, 
 import type { GraphStore, PlacementStore, PlacerJournalStore } from "../core/ports.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
+import { readSettingsWithModelDefaults } from "./model-defaults.ts";
 import { placementStore, placerJournalStore } from "../store/placements.ts";
 import { graphRevision } from "./graph.ts";
 import { providerKeyPresent } from "./keys.ts";
@@ -282,7 +283,7 @@ export const placementService = createPlacementService({
 	journal: placerJournalStore,
 	// A background engine, like the extractor's: placing runs on its own.
 	engine: () => {
-		const spec = resolveRoleSpec("placer", stores.settingsStore.readSettings());
+		const spec = resolveRoleSpec("placer", readSettingsWithModelDefaults());
 		return spec ? piEngineForSpec(spec) : undefined;
 	},
 	providerKeyMissing: (provider) => !providerKeyPresent(provider),

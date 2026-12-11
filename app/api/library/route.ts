@@ -1,6 +1,6 @@
 /**
  * GET /api/library — the PDF library for Settings → Library: every book
- * (with live indexing progress), whether ChatGPT vision can run, and the
+ * (with live indexing progress), whether AI vision can run, and the
  * local embedding model's facts. The UI polls this while anything indexes.
  */
 import { library } from "@/src/server";

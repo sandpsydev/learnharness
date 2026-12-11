@@ -100,7 +100,7 @@ export function sectionFor(toc: readonly LibraryTocEntry[], page: number): strin
 export interface PdfPageText {
 	page: number;
 	text: string;
-	/** ChatGPT vision's description of the page, when it ran. */
+	/** The vision model's description of the page, when it ran. */
 	vision?: string;
 }
 
@@ -484,7 +484,7 @@ export function snippet(text: string, max = 520): string {
 
 // ─── Vision triage ───────────────────────────────────────────────────────────
 
-/** A safety cap on one import's vision calls (they spend ChatGPT Plus quota). */
+/** A safety cap on one import's vision calls (they spend AI plan quota). */
 export const MAX_VISION_PAGES = 300;
 
 /** Which pages are image-heavy enough to be worth a vision call: a painted

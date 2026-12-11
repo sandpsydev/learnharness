@@ -5,8 +5,10 @@
  * secrets live in auth.json / .env.local and never enter this record.
  *
  *   GET → 200 {settings} (the sanitized delta record — absent keys mean
- *         "factory default", never guessed server-side) or 200
- *         {settings: null} on first boot.
+ *         "factory default", never guessed server-side; the one exception:
+ *         with no ChatGPT sign-in and Claude Code switched on, a model slot
+ *         with no pick shows its Claude default, server/model-defaults.ts)
+ *         or 200 {settings: null} on first boot.
  *
  * Section writes go through PUT /api/settings/[section]; the chat defaults
  * also remain writable via the legacy /api/settings/defaults alias.
@@ -14,10 +16,10 @@
  * (core/settings-resolution.ts resolveSettings — browser-safe).
  */
 
-import { settingsStore } from "@/src/server";
+import { readSettingsWithModelDefaults } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-	return Response.json({ settings: settingsStore.readSettings() });
+	return Response.json({ settings: readSettingsWithModelDefaults() });
 }

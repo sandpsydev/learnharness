@@ -8,7 +8,7 @@
 /** A plain PDF (slides, textbook) or a SlideScribe lecture note + its PDF. */
 export type LibraryBookKind = "pdf" | "slidescribe";
 
-/** Chosen per PDF at import: plain text only, or ChatGPT vision describes
+/** Chosen per PDF at import: plain text only, or AI vision describes
  *  the image-heavy pages. SlideScribe notes are "note" — SlideScribe already
  *  did its own vision pass. */
 export type LibraryImportMode = "text" | "vision" | "note";
@@ -72,7 +72,7 @@ export interface LibraryBook {
 	/** Why there are no vectors / what went wrong softly — shown in Settings. */
 	notice?: string;
 	toc: LibraryTocEntry[];
-	/** Pages ChatGPT vision described (vision mode only). */
+	/** Pages AI vision described (vision mode only). */
 	visionPages: number[];
 	note?: LibraryNoteInfo;
 }
@@ -102,7 +102,7 @@ export interface LibraryChunk {
 /** Everything Settings → Library needs in one read. */
 export interface LibraryListing {
 	books: LibraryBook[];
-	/** Whether "ChatGPT vision" can run now, and why not when it can't. */
+	/** Whether "AI vision" can run now, and why not when it can't. */
 	vision: { available: boolean; reason?: string };
 	/** The local embedding model (name, size, license) and whether its files are on disk. */
 	embeddingModel: { name: string; sizeMb: number; license: string; downloaded: boolean };

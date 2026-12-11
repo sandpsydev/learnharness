@@ -308,6 +308,17 @@ export function applyClusterLabels(
 const LABEL_MAX_WIDTH = 170; // wrap width at the reference label size, world units
 const LABEL_GAP = 2.9; // world units between node edge and first label line (the 2px-at-fit reference ÷ 0.69)
 const LABEL_LINE_HEIGHT = 1.3;
+/** Fact names grow with the graph as you zoom in, but not without limit: past
+ *  this on-screen font size they stop growing while the discs keep scaling.
+ *  Uncapped, a name filled the screen at the 40x zoom limit (pass-2 bug hunt).
+ *  About 2.7x the reference size, so a name stays readable at any zoom. */
+export const LABEL_MAX_SCREEN_PX = 32;
+/** The factor (<= 1) a node name is drawn at, so its on-screen font size never
+ *  passes LABEL_MAX_SCREEN_PX at camera zoom `k`. 1 = world-scaled as usual. */
+export function labelDrawScale(k: number, labelSize: number): number {
+	const screen = labelSize * k;
+	return screen > LABEL_MAX_SCREEN_PX && screen > 0 ? LABEL_MAX_SCREEN_PX / screen : 1;
+}
 /** The node→cluster label cross-fade spans gate × this (camera-ratio
  *  units) — PROPORTIONAL since 2026-09-17. The old absolute span (0.5
  *  ratio) read as a 100% relative change at the old 0.5 gate but a bare
@@ -591,11 +602,24 @@ function drawNameLines(
 	color: string,
 	/** Above the node instead (label placement found no room below). */
 	above = false,
+	/** < 1 shrinks the name about its edge next to the disc (labelDrawScale). */
+	scale = 1,
 ): void {
 	context.fillStyle = color;
 	context.textAlign = "center";
 	context.textBaseline = "top";
 	const lineH = world.labelSize * LABEL_LINE_HEIGHT;
+	if (scale < 1) {
+		// Scaled about the disc edge, gap included, so the name stays right
+		// beside the node however large the disc grows.
+		context.save();
+		context.translate(x, above ? y - world.nodeR : y + world.nodeR);
+		context.scale(scale, scale);
+		const top = above ? -world.labelGap - lines.length * lineH : world.labelGap;
+		for (let i = 0; i < lines.length; i++) context.fillText(lines[i]!, 0, top + i * lineH);
+		context.restore();
+		return;
+	}
 	const firstTop = above
 		? y - world.nodeR - world.labelGap - lines.length * lineH
 		: y + world.nodeR + world.labelGap;
@@ -2077,7 +2101,9 @@ export class GraphCanvasRenderer {
 		this.drawTopics(ctx, k, data);
 
 		// 6. Node labels — one global gate, faded together. World-scaled
-		// with the graph (they grow as you zoom in, Obsidian-style).
+		// with the graph (they grow as you zoom in, Obsidian-style), up to
+		// LABEL_MAX_SCREEN_PX on screen.
+		const labelScale = labelDrawScale(k, this.world.labelSize);
 		if (nodeAlpha > 0.01) {
 			ctx.save();
 			ctx.globalAlpha = nodeAlpha;
@@ -2087,7 +2113,7 @@ export class GraphCanvasRenderer {
 				if (!n || !this.inFocus(id)) continue;
 				const at = this.factLabelAt ? this.factLabelAt.get(id) : 0;
 				if (at === undefined) continue; // no clear spot: shows on hover
-				drawNameLines(ctx, n.x, n.y, lines, this.world, data.colors.label, at === 1);
+				drawNameLines(ctx, n.x, n.y, lines, this.world, data.colors.label, at === 1, labelScale);
 			}
 			ctx.restore();
 		}
@@ -2112,7 +2138,7 @@ export class GraphCanvasRenderer {
 				ctx.save();
 				ctx.globalAlpha = this.hoverFade;
 				ctx.font = this.worldLabelFont;
-				drawNameLines(ctx, n.x, n.y, this.labelLines.get(n.id) ?? [], this.world, data.colors.hoverText, this.factLabelAt?.get(n.id) === 1);
+				drawNameLines(ctx, n.x, n.y, this.labelLines.get(n.id) ?? [], this.world, data.colors.hoverText, this.factLabelAt?.get(n.id) === 1, labelScale);
 				ctx.restore();
 			}
 			// A topic whose name was hidden for room shows it while hovered,

@@ -21,6 +21,8 @@ import {
 	pickNearest,
 	wrapRegionLabel,
 	zoomRatioOf,
+	labelDrawScale,
+	LABEL_MAX_SCREEN_PX,
 	LABELS_FADE_RATIO,
 } from "../components/graph-canvas.ts";
 import {
@@ -412,5 +414,32 @@ describe("applyClusterLabels (the label-only rename channel)", () => {
 			W, MAXL, measure,
 		);
 		assert.equal(changed, false);
+	});
+});
+
+describe("labelDrawScale — fact names stop growing past a screen size", () => {
+	it("leaves names world-scaled while they are at or under the cap", () => {
+		assert.equal(labelDrawScale(1, 12), 1);
+		assert.equal(labelDrawScale(2, 12), 1);
+		assert.equal(labelDrawScale(LABEL_MAX_SCREEN_PX / 12, 12), 1, "exactly at the cap is not scaled");
+	});
+
+	it("holds the on-screen size at the cap beyond it, up to the 40x zoom limit", () => {
+		for (const k of [3, 5, 10, 20, 40]) {
+			const scale = labelDrawScale(k, 12);
+			assert.ok(scale < 1, `k=${k} is scaled down`);
+			assert.ok(Math.abs(12 * k * scale - LABEL_MAX_SCREEN_PX) < 1e-9, `k=${k} lands on the cap`);
+		}
+		// The failing case before the cap: 12 world units at 40x was a 480px font.
+		assert.ok(12 * 40 * labelDrawScale(40, 12) <= LABEL_MAX_SCREEN_PX + 1e-9);
+	});
+
+	it("follows the label-size setting and never returns 0, NaN or a growth factor", () => {
+		assert.equal(labelDrawScale(40, 0), 1);
+		assert.equal(labelDrawScale(0, 12), 1);
+		for (const size of [6, 12, 24, 48]) for (const k of [0.02, 1, 40]) {
+			const scale = labelDrawScale(k, size);
+			assert.ok(scale > 0 && scale <= 1);
+		}
 	});
 });

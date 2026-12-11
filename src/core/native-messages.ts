@@ -101,18 +101,45 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 	cliContextWindow?: number;
 };
 
-/** Latest response only: never borrow an older process/model's window when
- * a fresh response has no metadata. Compaction invalidates the old report. */
+/** The session's effective context budget as the Claude CLI last reported it.
+ *
+ * The CLI answers its budget query with its model default (1M) in the first
+ * replies after a process starts, and with the budget it actually compacts at
+ * (400k on a typical setup) once its own settings have loaded. Following only
+ * the newest reply made the denominator flip between "/ 1M" and "/ 400k" on
+ * one chat, at every CLI restart. So the answer is the lowest budget reported
+ * by the unbroken run of replies from the same model, ending at the newest
+ * reply: that is the budget in force once the CLI is warm.
+ *
+ * Never borrow metadata the newest response lacks (a fresh response with no
+ * report means unknown), and another model starts a new run. */
 export function cliContextWindowOf(messages: readonly LhMessage[]): { model: string; tokens: number } | null {
+	let model: string | undefined;
+	let tokens: number | undefined;
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i]!;
-		if (message.role === "custom" && message.customType === "compaction") return null;
+		if (message.role === "custom" && message.customType === "compaction") {
+			// A compaction with no reply after it yet: nothing to report. Once a
+			// run has started, replies from before it still count: compacting
+			// restarts the CLI, whose first replies say 1M again, and the budget
+			// does not change with the transcript.
+			if (model === undefined) return null;
+			continue;
+		}
 		if (message.role !== "assistant") continue;
-		const tokens = message.cliContextWindow;
-		return message.provider === CLAUDE_CODE_PROVIDER && typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
-			? { model: `${message.provider}:${message.model}`, tokens } : null;
+		const reported = message.cliContextWindow;
+		const key = `${message.provider}:${message.model}`;
+		const valid = message.provider === CLAUDE_CODE_PROVIDER && typeof reported === "number" && Number.isSafeInteger(reported) && reported > 0;
+		if (model === undefined) {
+			if (!valid) return null;
+			model = key;
+			tokens = reported;
+			continue;
+		}
+		if (key !== model || !valid) break;
+		tokens = Math.min(tokens!, reported);
 	}
-	return null;
+	return model === undefined || tokens === undefined ? null : { model, tokens };
 }
 
 /** A record message list is assignable to the agent's context — that IS

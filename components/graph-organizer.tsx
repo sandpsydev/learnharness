@@ -332,6 +332,22 @@ export function GraphOrganizerControl({
 			.catch(() => {});
 	}, [open]);
 
+	// Esc closes the panel, as it does the other graph popovers. The panel
+	// claims the key so the graph's own Esc (leave focus mode) does not also fire
+	// under it. The conversation lives in this component, so reopening shows it
+	// again. Only Escape closes it: a click on the graph must not, because the
+	// learner reads the graph while deciding on a proposal.
+	useEffect(() => {
+		if (!open) return;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key !== "Escape" || e.isComposing) return;
+			e.stopPropagation();
+			setOpen(false);
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [open]);
+
 	const patchItem = (index: number, patch: Partial<Extract<OrganizerItem, { kind: "assistant" }>>) =>
 		setItems((cur) => cur.map((it, i) => (i === index && it.kind === "assistant" ? { ...it, ...patch } : it)));
 

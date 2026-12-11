@@ -112,13 +112,20 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
  * reply: that is the budget in force once the CLI is warm.
  *
  * Never borrow metadata the newest response lacks (a fresh response with no
- * report means unknown), and compaction or another model starts a new run. */
+ * report means unknown), and another model starts a new run. */
 export function cliContextWindowOf(messages: readonly LhMessage[]): { model: string; tokens: number } | null {
 	let model: string | undefined;
 	let tokens: number | undefined;
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i]!;
-		if (message.role === "custom" && message.customType === "compaction") break;
+		if (message.role === "custom" && message.customType === "compaction") {
+			// A compaction with no reply after it yet: nothing to report. Once a
+			// run has started, replies from before it still count: compacting
+			// restarts the CLI, whose first replies say 1M again, and the budget
+			// does not change with the transcript.
+			if (model === undefined) return null;
+			continue;
+		}
 		if (message.role !== "assistant") continue;
 		const reported = message.cliContextWindow;
 		const key = `${message.provider}:${message.model}`;

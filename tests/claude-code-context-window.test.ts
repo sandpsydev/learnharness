@@ -100,10 +100,11 @@ test("a CLI restart that re-reports the model default does not flip the denomina
 	assert.deepEqual(cliContextWindowOf(run(400_000, 1_000_000, 1_000_000)), { model: "claude-code:opus", tokens: 400_000 });
 	assert.deepEqual(cliContextWindowOf(run(1_000_000, 1_000_000)), { model: "claude-code:opus", tokens: 1_000_000 }, "only ever 1M reported: that is the answer");
 	assert.equal(cliContextWindowOf(run(400_000, 1_000_000, undefined)), null, "newest reply without a report is unknown, never borrowed");
-	// An unreported reply in the middle, a compaction or another model ends the run.
+	// An unreported reply in the middle or another model ends the run; a compaction does not.
 	assert.deepEqual(cliContextWindowOf(run(400_000, undefined, 1_000_000)), { model: "claude-code:opus", tokens: 1_000_000 });
 	const compacted: LhMessage = { id: "compact", role: "custom", customType: "compaction", content: "summary", display: false, details: {}, timestamp: 1 };
-	assert.deepEqual(cliContextWindowOf([...run(400_000), compacted, ...run(1_000_000)]), { model: "claude-code:opus", tokens: 1_000_000 });
+	assert.deepEqual(cliContextWindowOf([...run(400_000), compacted, ...run(1_000_000)]), { model: "claude-code:opus", tokens: 400_000 }, "compacting restarts the CLI: its first 1M reply must not flip the meter");
+	assert.equal(cliContextWindowOf([...run(400_000), compacted]), null, "no reply since the compaction yet: unknown");
 	assert.deepEqual(cliContextWindowOf([assistant("sonnet", 200_000), ...run(1_000_000)]), { model: "claude-code:opus", tokens: 1_000_000 });
 });
 

@@ -122,6 +122,9 @@ export function QuickPractice({ initialConfigured }: { initialConfigured: boolea
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const starterRef = useRef(new SessionStarter());
+	// A ref, not the `busy` state: two clicks in one tick both see busy=false
+	// until the next render, and each sampled its own questions into its own session.
+	const startingRef = useRef(false);
 
 	useEffect(() => {
 		let live = true;
@@ -138,7 +141,7 @@ export function QuickPractice({ initialConfigured }: { initialConfigured: boolea
 	}, []);
 
 	const start = async () => {
-		if (!nodes || busy) return;
+		if (!nodes || busy || startingRef.current) return;
 		if (catalog) {
 			const strong = catalog.slots.strong?.model;
 			if (!configured || zeroKeys || selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
@@ -148,6 +151,7 @@ export function QuickPractice({ initialConfigured }: { initialConfigured: boolea
 		}
 		const picks = sampleNodes(nodesForSystems(nodes, selected)).map(({ id, name, statement }) => ({ id, name, statement }));
 		if (picks.length === 0) return;
+		startingRef.current = true;
 		setBusy(true);
 		setError(null);
 		try {
@@ -159,6 +163,7 @@ export function QuickPractice({ initialConfigured }: { initialConfigured: boolea
 			}, fetch, JSON.stringify(catalog?.slots.strong));
 			router.push(target);
 		} catch {
+			startingRef.current = false;
 			setBusy(false);
 			setError(OPENING_PROMPT_FAILURE);
 		}

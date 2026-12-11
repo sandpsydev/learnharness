@@ -933,6 +933,8 @@ function SessionsSidebar() {
 						>
 							Make Anki cards…
 						</button>
+						{/* Fence: Delete… sat directly under Make Anki cards…, one slip away. */}
+						<div data-testid="ctx-delete-fence" className="my-0.5 border-t border-border/60" aria-hidden="true" />
 						<button
 							type="button"
 							data-testid="ctx-delete"

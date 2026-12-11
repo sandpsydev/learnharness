@@ -91,6 +91,22 @@ test("per-session metadata survives JSON persistence, never borrows older report
 	assert.equal(cliContextWindowOf([]), null);
 });
 
+test("a CLI restart that re-reports the model default does not flip the denominator", () => {
+	// Observed with a real Opus chat: the first replies of every fresh CLI process
+	// said 1,000,000 ("model-default"), later ones 400,000 ("experiment").
+	const run = (...windows: Array<number | undefined>) => windows.map((w) => { const m = assistant("opus", w); if (w === undefined) delete m.cliContextWindow; return m; });
+	assert.deepEqual(cliContextWindowOf(run(1_000_000, 400_000, 400_000)), { model: "claude-code:opus", tokens: 400_000 });
+	assert.deepEqual(cliContextWindowOf(run(1_000_000, 400_000, 400_000, 1_000_000)), { model: "claude-code:opus", tokens: 400_000 }, "a restart's 1M reply keeps 400k");
+	assert.deepEqual(cliContextWindowOf(run(400_000, 1_000_000, 1_000_000)), { model: "claude-code:opus", tokens: 400_000 });
+	assert.deepEqual(cliContextWindowOf(run(1_000_000, 1_000_000)), { model: "claude-code:opus", tokens: 1_000_000 }, "only ever 1M reported: that is the answer");
+	assert.equal(cliContextWindowOf(run(400_000, 1_000_000, undefined)), null, "newest reply without a report is unknown, never borrowed");
+	// An unreported reply in the middle, a compaction or another model ends the run.
+	assert.deepEqual(cliContextWindowOf(run(400_000, undefined, 1_000_000)), { model: "claude-code:opus", tokens: 1_000_000 });
+	const compacted: LhMessage = { id: "compact", role: "custom", customType: "compaction", content: "summary", display: false, details: {}, timestamp: 1 };
+	assert.deepEqual(cliContextWindowOf([...run(400_000), compacted, ...run(1_000_000)]), { model: "claude-code:opus", tokens: 1_000_000 });
+	assert.deepEqual(cliContextWindowOf([assistant("sonnet", 200_000), ...run(1_000_000)]), { model: "claude-code:opus", tokens: 1_000_000 });
+});
+
 test("CLI catalog limits remain unknown and cannot create a global denominator", () => {
 	const models = CLAUDE_CODE_MODELS.map(toModelDto);
 	assert(models.every((model) => model.contextWindow === null && model.maxTokens === null));

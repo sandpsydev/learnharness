@@ -17,11 +17,14 @@ import { keyValue } from "@/src/server";
 
 export async function GET() {
 	const key = keyValue("DEEPGRAM_API_KEY");
+	// No key is a normal state (dictation is optional), not a server fault:
+	// answering 200 keeps the browser console quiet — the page pre-mints a
+	// token on every load, and a 503 showed up there as a red error each time.
 	if (!key) {
-		return Response.json(
-			{ message: "No DEEPGRAM_API_KEY — add it to auth.json (desktop) or .env.local (dev)." },
-			{ status: 503 },
-		);
+		return Response.json({
+			keyless: true,
+			message: "No DEEPGRAM_API_KEY — add it to auth.json (desktop) or .env.local (dev).",
+		});
 	}
 
 	try {

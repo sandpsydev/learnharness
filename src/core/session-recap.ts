@@ -28,7 +28,7 @@ import type { GraphNode, OrganSystem } from "./contracts/graph.ts";
 import type { FigureResult, SteerDetails, VisualResult } from "./contracts/jobs.ts";
 import type { RecapFigure, RecapMiss, RecapPictureRequest, RecapQuestion, RecapTable, RecapTopic, SessionRecap } from "./contracts/recap.ts";
 import { fingerprint } from "./illness-script.ts";
-import { failedOutputCallIds, userFacingTextOf, type LhMessage } from "./native-messages.ts";
+import { failedOutputCallIds, repeatedReplies, userFacingTextOf, type LhMessage } from "./native-messages.ts";
 import { SESSION_RECAPS_DIR, frontmatter, safeFileStem, wikilink, type DesiredNote } from "./obsidian.ts";
 import type { QuestionAnswerData } from "./question-core.ts";
 
@@ -183,13 +183,14 @@ interface Block {
 function blocksOf(messages: ReadonlyArray<LhMessage>, opts: AssembleOptions, tables: Map<string, RecapTable>, figures: Map<string, RecapFigureSource>): Block[] {
 	const blocks: Block[] = [];
 	const failed = failedOutputCallIds(messages);
+	const repeats = repeatedReplies(messages);
 	let tableN = 0;
 	let figureN = 0;
 	const seenFigureFiles = new Set<string>();
 	for (const message of messages) {
 		if (message.role === "user") {
 			for (const text of userFacingTextOf(message.content)) blocks.push({ label: "LEARNER", text: text.trim() });
-		} else if (message.role === "assistant") {
+		} else if (message.role === "assistant" && !repeats.has(message)) {
 			for (const text of userFacingTextOf(message.content, failed)) {
 				const parts = splitTables(text.trim()).map((part) => {
 					if (!part.table) return part.text;

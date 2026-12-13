@@ -73,6 +73,30 @@ describe("a closing reply that repeats what send_to_user delivered", () => {
 	});
 });
 
+describe("a question sent as a message and again as a choice card", () => {
+	const ask = (callId: string) => ({ type: "toolCall", id: callId, name: "ask_user_question", arguments: { question: "What made you choose the heater option?", details: "Say what you thought the thermostat was doing." } });
+	it("shows the card once and leaves the message out of the view, not out of the record", () => {
+		const record = [
+			user("go"),
+			assistant([send("s1", "What made you choose the heater option? Tell me what you thought the thermostat was doing.")]),
+			sentResult("s1"),
+			assistant([ask("a1")]),
+		];
+		const view = projectView(record).filter((m) => m.role === "assistant").flatMap((m) => m.parts);
+		assert.equal(view.some((p) => p.type === "text"), false);
+		assert.equal(view.filter((p) => p.type === "tool-ask_user_question").length, 1);
+		assert.equal(toLlmMessages(record as never).some((m) => m.role === "toolResult"), true, "the result stays paired with its call");
+	});
+
+	it("keeps a longer teaching message and a message about something else", () => {
+		const teaching = "A thermostat compares the room temperature with the set point and switches the heater on when the room is colder. The gap between the two is called the error, and the heater runs until the error is gone. Which of these would you do first to find the room temperature?";
+		for (const message of [teaching, "Here is the plan for the lesson on bimetal strips."]) {
+			const record = [user("go"), assistant([send("s1", message)]), sentResult("s1"), assistant([ask("a1")])];
+			assert.equal(projectView(record).filter((m) => m.role === "assistant").flatMap((m) => m.parts).some((p) => p.type === "text"), true, message.slice(0, 20));
+		}
+	});
+});
+
 describe("a question refused because its step was not taught", () => {
 	it("leaves no Retrying marker, and the retry shows as the lesson then the question", () => {
 		const record = [

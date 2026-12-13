@@ -34,7 +34,7 @@
 
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { dropRepeatedSteers, modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, repeatedReplies, SEND_TO_USER_TOOL, sendToUserText, UNSEEN_STEP_NOTE } from "./native-messages.ts";
+import { dropRepeatedSteers, modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, repeatedReplies, restatedSends, SEND_TO_USER_TOOL, sendToUserText, UNSEEN_STEP_NOTE } from "./native-messages.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import { isTeacherOnlySteer, type SubagentArtifactData, type SubagentResultMeta } from "./contracts/jobs.ts";
@@ -168,6 +168,7 @@ export function projectView(recorded: readonly LhMessage[], live?: LiveTurnState
 	const compaction = activeCompactionOf(messages);
 	// A closing reply that only says again what send_to_user just delivered.
 	const repeats = repeatedReplies(messages);
+	const restated = restatedSends(messages);
 
 	for (const m of messages) {
 		const role = (m as { role?: string }).role;
@@ -249,7 +250,7 @@ export function projectView(recorded: readonly LhMessage[], live?: LiveTurnState
 							rest.push(part);
 						} else {
 							const text = sendToUserText(block);
-							if (text !== undefined) {
+							if (text !== undefined && !restated.has(block)) {
 								rest.push({ type: "text", id: `${m.id}-t${textN++}`, text, state: "done" });
 							}
 						}

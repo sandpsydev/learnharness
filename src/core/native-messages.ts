@@ -247,6 +247,38 @@ export function repeatedReplies(messages: readonly LhMessage[]): ReadonlySet<LhM
 	return repeats;
 }
 
+/**
+ * A short send_to_user message that asks the learner the very thing the
+ * choice question right after it asks (a question sent as a message and then
+ * again as an ask_user_question card). The card is the one that can be
+ * answered, so the message is left out of the view. Only the view reads this:
+ * the call and its result stay in the record, untouched.
+ */
+export function restatedSends(messages: readonly LhMessage[]): ReadonlySet<unknown> {
+	const hidden = new Set<unknown>();
+	const failed = failedOutputCallIds(messages);
+	let pending: { block: unknown; words: string[] } | undefined;
+	for (const message of messages) {
+		if (startsTurn(message)) { pending = undefined; continue; }
+		if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") continue;
+		for (const block of message.content) {
+			if (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL && !failed.has(block.id)) {
+				const text = sendToUserText(block);
+				const words = text ? replyWords(text) : [];
+				pending = words.length > 0 && words.length <= 40 ? { block, words } : undefined;
+			} else if (block.type === "toolCall") {
+				const input = block.name === "ask_user_question" ? (block.arguments as { question?: unknown; details?: unknown } | undefined) : undefined;
+				if (pending && input) {
+					const asked = new Set(replyWords(`${typeof input.question === "string" ? input.question : ""} ${typeof input.details === "string" ? input.details : ""}`));
+					if (pending.words.filter((word) => asked.has(word)).length / pending.words.length >= REPEATED_REPLY_SHARE) hidden.add(pending.block);
+				}
+				pending = undefined;
+			}
+		}
+	}
+	return hidden;
+}
+
 /** Failed output calls remain retry context, not delivered teaching.
  * Truncated calls can have valid-looking partial arguments. Failed/aborted
  * generations do not execute their calls at all, so may have no result. */

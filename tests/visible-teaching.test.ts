@@ -67,11 +67,22 @@ function decide(history: AgentMessage[], ...next: unknown[]): string | null {
 
 describe("visible lesson before every question", () => {
 	it("covers assessment tools and the practice problem card", () => {
-		assert.deepEqual([...GUARDED_QUESTION_TOOLS], ["quiz", "explain", "probe", "recall", "problem"]);
+		assert.deepEqual([...GUARDED_QUESTION_TOOLS], ["quiz", "explain", "recall", "problem"]);
 		for (const name of GUARDED_QUESTION_TOOLS) {
 			assert.equal(decide([user("teach me")], thinking(), call("q", name, {})), UNSEEN_STEP_NOTE, name);
 			assert.equal(decide([user("teach me")], text("A square's area is its side squared."), call("q", name, {})), null, name);
 		}
+	});
+
+	it("a probe is asked before any teaching, by design, and a check still needs its lesson", () => {
+		assert.equal(decide([user("teach me")], call("p", "probe", {})), null);
+		assert.equal(decide([user("teach me")], thinking(), call("p", "probe", quizInput("check", "area"))), null);
+		// The second probe after an answer needs no text either.
+		const history = [user("teach me"), assistant(call("p", "probe", {})), answer("p", "probe")];
+		assert.equal(decide(history, call("q", "probe", {})), null);
+		// Teaching after the probes is still guarded: a check with its lesson only in thinking is refused (#52).
+		assert.equal(decide(history, thinking("Area is side squared."), quiz("c", "check", "area")), UNSEEN_STEP_NOTE);
+		assert.equal(decide(history, text("Area is side squared."), quiz("c", "check", "area")), null);
 	});
 
 	it("clarifying and choice questions never require a lesson", () => {
@@ -134,11 +145,11 @@ describe("visible lesson before every question", () => {
 		assert.equal(decide([assistant(quiz("p", "check", "area")), answer("p")], quiz("q", "check", "area")), UNSEEN_STEP_NOTE);
 	});
 
-	it("a roadmap alone does not unlock the first warm-up, nor do correct probe answers unlock later warm-ups", () => {
+	it("a roadmap alone does not unlock the first check, nor do correct answers unlock later checks", () => {
 		const roadmap = "Your map already holds the earlier concepts. So I'm starting at application level. A few questions will show where the gaps are. Then I'll build a lesson from your slides.";
 		const history = [user("prepare for class"), assistant(sendToUser("s", roadmap)), sent("s")];
-		assert.equal(decide(history, call("p", "probe", quizInput("check", "area"))), UNSEEN_STEP_NOTE);
-		assert.equal(decide([...history, assistant(call("p", "probe", quizInput("check", "area"))), answer("p", "probe")], call("q", "probe", quizInput("check", "area"))), UNSEEN_STEP_NOTE);
+		assert.equal(decide(history, quiz("p", "check", "area")), UNSEEN_STEP_NOTE);
+		assert.equal(decide([...history, assistant(quiz("p", "check", "area")), answer("p", "quiz")], quiz("q", "check", "area")), UNSEEN_STEP_NOTE);
 	});
 
 	it("a broad node does not unlock a new numbered category that was only in thinking", () => {
@@ -238,13 +249,11 @@ describe("a scripted teacher turn (pi engine)", () => {
 		assert.ok(silent.messages.some((m) => m.role === "assistant" && m.content.some((b) => b.type === "text" && b.text === LESSON_REPAIR_FAILED_TEXT)));
 	});
 
-	it("the prober refuses a first warm-up and can teach then ask it", async () => {
+	it("the prober asks its first probe at once, with no lesson and no refusal", async () => {
 		const { messages } = await runScripted([user("start")], [
 			fauxAssistantMessage([fauxToolCall("probe", quizInput("check", "area"), { id: "p1" })], toolUse),
-			fauxAssistantMessage([fauxText("Area is side squared."), fauxToolCall("probe", quizInput("check", "area"), { id: "p2" })], toolUse),
 		], true);
-		assert.equal(shownToLearner(messages, "p1"), false);
-		assert.equal(shownToLearner(messages, "p2"), true);
+		assert.equal(shownToLearner(messages, "p1"), true);
 	});
 
 	it("pi shows a clarification without teaching and a taught check after OK", async () => {
@@ -375,13 +384,11 @@ describe("the same turn through the Claude Code engine (fake CLI)", () => {
 		for (let i = 0; i <= MAX_LESSON_REPAIR_REQUESTS; i++) assert.equal(shownToLearner(messages, `toolu_q${i}`), false);
 	});
 
-	it("the Claude prober refuses a first warm-up, then accepts a visibly taught one", async (t) => {
+	it("the Claude prober asks its first probe at once, with no lesson and no refusal", async (t) => {
 		const messages = await runClaudeCode(t, [user("start")], [
 			cliScenario([{ id: "toolu_p1", name: "probe", input: quizInput("check", "area") }]),
-			cliScenario([{ id: "toolu_p2", name: "probe", input: quizInput("check", "area") }], "Area is side squared."),
 		], true);
-		assert.equal(shownToLearner(messages, "toolu_p1"), false);
-		assert.equal(shownToLearner(messages, "toolu_p2"), true);
+		assert.equal(shownToLearner(messages, "toolu_p1"), true);
 	});
 
 	it("a Claude same-node retry after don't-know must teach visibly first", async (t) => {

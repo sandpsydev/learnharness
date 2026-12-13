@@ -22,7 +22,7 @@
 import { createHash } from "node:crypto";
 
 import type { CoverageEntry } from "./contracts/graph.ts";
-import { failedOutputCallIds, userFacingTextOf, type LhMessage } from "./native-messages.ts";
+import { failedOutputCallIds, repeatedReplies, userFacingTextOf, type LhMessage } from "./native-messages.ts";
 
 export type { CoverageEntry };
 
@@ -57,8 +57,9 @@ export function messageViewLines(
 export function teacherProseBlocks(messages: ReadonlyArray<LhMessage>): string[] {
 	const out: string[] = [];
 	const failedOutputCalls = failedOutputCallIds(messages);
+	const repeats = repeatedReplies(messages);
 	for (const message of messages) {
-		if ((message as { role?: string }).role !== "assistant") continue;
+		if ((message as { role?: string }).role !== "assistant" || repeats.has(message)) continue;
 		for (const text of userFacingTextOf((message as { content: unknown }).content, failedOutputCalls)) out.push(text.trim());
 	}
 	return out;

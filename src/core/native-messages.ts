@@ -180,6 +180,73 @@ export function userFacingTextOf(content: unknown, failedOutputCalls?: ReadonlyS
 	return out;
 }
 
+/** The refusal a question call gets when the learner has not yet seen the step
+ * taught (src/agent/visible-teaching.ts). It is working text for the model; the
+ * view hides the refused call instead of showing a "Retrying…" line for it. */
+export const UNSEEN_STEP_NOTE =
+	"Question not shown: the learner has not seen this step. The learner only sees visible messages — never your thinking — " +
+	"and no lesson has been printed since their last message or answer. Nothing was shown to the learner. " +
+	"Teach this step now in a visible message (send_to_user, or ordinary reply text), then ask the question. " +
+	"Introductions, plans and progress updates do not teach the step.";
+
+const REPLY_STOP_WORDS = new Set(
+	("the a an and or of to in on at is are was were be been it its this that these those you your i we my me our they them he she his her " +
+		"for with as by from but not no so if then than do does did have has had will would can could should may might just also there here " +
+		"what which who when where how why into out up down over under about after before again more most some any all each one two").split(" "),
+);
+const replyWords = (text: string): string[] =>
+	(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => !REPLY_STOP_WORDS.has(word));
+
+/** A reply repeats what was already delivered when at least half of its content
+ * words already appear in it. A reply with new material falls below that. */
+const REPEATED_REPLY_SHARE = 0.5;
+
+/** Does a turn-final reply restate the messages already delivered this turn? */
+function restatesDelivered(reply: string, delivered: ReadonlySet<string>): boolean {
+	const words = replyWords(reply);
+	return words.length > 0 && words.filter((word) => delivered.has(word)).length / words.length >= REPEATED_REPLY_SHARE;
+}
+
+/** Does this message start a new learner/automatic turn? The same causes as
+ * nativeInputCause, read without its call lookup. */
+function startsTurn(message: LhMessage): boolean {
+	if (message.role === "user") return true;
+	if (message.role === "custom") return !["graph-context", "miss-flow", "plan-block", "problem-dismissed", "compaction"].includes(message.customType);
+	return message.role === "toolResult" && !message.isError && message.details != null &&
+		(QUESTION_TOOLS as readonly string[]).includes(message.toolName);
+}
+
+/**
+ * The closing text a turn says twice. `send_to_user` is the learner's output
+ * channel and its own contract ends the turn without further reply text, but
+ * models still add a closing paragraph after it that says the same thing again.
+ * This finds those closers: a reply with text and no tool call that comes after
+ * a delivered `send_to_user` message in the same turn and whose content words
+ * are mostly already in what was delivered. Closers with new material stay.
+ * Nothing is rewritten: the view, the model's context and the recap leave the
+ * returned messages out, so the repeat is neither shown nor sent back.
+ */
+export function repeatedReplies(messages: readonly LhMessage[]): ReadonlySet<LhMessage> {
+	const repeats = new Set<LhMessage>();
+	const failed = failedOutputCallIds(messages);
+	let delivered = new Set<string>();
+	for (const message of messages) {
+		if (startsTurn(message)) { delivered = new Set(); continue; }
+		if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") continue;
+		const content = message.content;
+		if (content.some((block) => block.type === "toolCall")) {
+			for (const block of content) {
+				const text = block.type === "toolCall" && !failed.has(block.id) ? sendToUserText(block) : undefined;
+				if (text) for (const word of replyWords(text)) delivered.add(word);
+			}
+			continue;
+		}
+		const texts = content.flatMap((block) => block.type === "text" && block.text.trim() ? [block.text] : []);
+		if (delivered.size > 0 && texts.length > 0 && texts.every((text) => restatesDelivered(text, delivered))) repeats.add(message);
+	}
+	return repeats;
+}
+
 /** Failed output calls remain retry context, not delivered teaching.
  * Truncated calls can have valid-looking partial arguments. Failed/aborted
  * generations do not execute their calls at all, so may have no result. */
@@ -696,6 +763,8 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 	// duplicate guard) reaches the model once, at its first place.
 	messages = dropRepeatedSteers(messages as readonly LhMessage[]) as readonly AgentMessage[];
 	const lhMessages = messages as readonly LhMessage[];
+	// A closing reply that only repeats what send_to_user delivered stays out of the context.
+	const repeats = repeatedReplies(lhMessages);
 	const active = activeCompactionOf(lhMessages);
 	let start = 0;
 	let head: Message | null = null;
@@ -745,6 +814,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 			});
 			continue;
 		}
+		if (repeats.has(m as LhMessage)) continue;
 		// Strip app-only id/CLI context metadata: the wire carries the native shape only.
 		const { id: _id, cliContextWindow: _cliContextWindow, ...native } = m as LhMessage;
 		out.push(native as Message);

@@ -34,7 +34,7 @@
 
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { dropRepeatedSteers, modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText } from "./native-messages.ts";
+import { dropRepeatedSteers, modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, repeatedReplies, SEND_TO_USER_TOOL, sendToUserText, UNSEEN_STEP_NOTE } from "./native-messages.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import { isTeacherOnlySteer, type SubagentArtifactData, type SubagentResultMeta } from "./contracts/jobs.ts";
@@ -166,6 +166,8 @@ export function projectView(recorded: readonly LhMessage[], live?: LiveTurnState
 	// was summarized away. Everything before it stays visible to the
 	// user (full history is never hidden); only the MODEL's context jumps.
 	const compaction = activeCompactionOf(messages);
+	// A closing reply that only says again what send_to_user just delivered.
+	const repeats = repeatedReplies(messages);
 
 	for (const m of messages) {
 		const role = (m as { role?: string }).role;
@@ -205,6 +207,7 @@ export function projectView(recorded: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "assistant") {
+			if (repeats.has(m)) continue;
 			const assistant = m as AssistantMessage;
 			// OWNER RULING (2026-09-26): reasoning ALWAYS renders above the
 			// message it belongs to. Providers emit trailing reasoning tokens
@@ -291,6 +294,15 @@ export function projectView(recorded: readonly LhMessage[], live?: LiveTurnState
 		}
 	}
 
+	// A question refused because its step was not taught yet is an internal
+	// retry: the model teaches and asks again, so the learner gets no marker.
+	const refused = (part: LhViewPart) => part.type.startsWith("tool-") && part.state === "output-error" && part.errorText === UNSEEN_STEP_NOTE;
+	for (let i = out.length - 1; i >= 0; i--) {
+		const message = out[i]!;
+		if (message.role !== "assistant" || !message.parts.some(refused)) continue;
+		message.parts = message.parts.filter((part) => !refused(part));
+		if (message.parts.every((part) => part.type === "step-start")) out.splice(i, 1);
+	}
 	return out;
 }
 

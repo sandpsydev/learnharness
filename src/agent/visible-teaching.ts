@@ -1,18 +1,15 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeQuizType, normalizeOptions, resolveCorrect } from "../core/question-core.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
-import { failedOutputCallIds, sendToUserText, SEND_TO_USER_TOOL, type LhMessage } from "../core/native-messages.ts";
+import { failedOutputCallIds, sendToUserText, SEND_TO_USER_TOOL, UNSEEN_STEP_NOTE, type LhMessage } from "../core/native-messages.ts";
 import { stripModelValueDebris } from "../core/value-debris.ts";
 
-/** Assessment surfaces only: clarification/choice questions never need a lesson. */
-export const GUARDED_QUESTION_TOOLS: readonly string[] = ["quiz", "explain", "probe", "recall", "problem"];
+/** Teaching-phase assessment surfaces only. Clarification/choice questions never need a lesson,
+ * and neither does a probe: probing asks before any teaching, by design. */
+export const GUARDED_QUESTION_TOOLS: readonly string[] = ["quiz", "explain", "recall", "problem"];
 const ANSWER_TOOLS: readonly string[] = [...QUESTION_TOOLS, "problem"];
 export const MAX_LESSON_REPAIR_REQUESTS = 3;
-export const UNSEEN_STEP_NOTE =
-	"Question not shown: the learner has not seen this step. The learner only sees visible messages — never your thinking — " +
-	"and no lesson has been printed since their last message or answer. Nothing was shown to the learner. " +
-	"Teach this step now in a visible message (send_to_user, or ordinary reply text), then ask the question. " +
-	"Introductions, plans and progress updates do not teach the step.";
+export { UNSEEN_STEP_NOTE };
 export const LESSON_REPAIR_FAILED_TEXT =
 	"I couldn’t finish the explanation before asking the next question. Please retry this turn so I can explain it first.";
 

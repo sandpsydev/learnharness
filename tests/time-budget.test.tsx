@@ -129,9 +129,12 @@ describe("the planning guidance", () => {
 		for (const text of [
 			"When the learner has a time budget",
 			"never the teaching",
-			"not by teaching shallower or faster",
+			"Never by teaching shallower or faster",
+			"To build holds only what this sitting will teach",
 			"goes under Optional deeper",
-			"State a rough time inside the budget",
+			"Do the arithmetic",
+			"15 to 20 minutes",
+			"The rough time you state is for this sitting and sits inside the budget",
 			"propose splitting it into sittings",
 			"No budget, or \"no limit\"",
 		]) assert.ok(teacher.includes(text), text);

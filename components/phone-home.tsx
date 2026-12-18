@@ -9,13 +9,15 @@
  */
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { ClipboardXIcon, DumbbellIcon, PlusIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { ClipboardXIcon, DumbbellIcon, EyeIcon, EyeOffIcon, PlusIcon } from "lucide-react";
+import { DoneTick, GroupedSessions, folderApi, newChatHref, useCollapsedFolders, useHideDone } from "@/components/chat-folders";
 import { CaptureBox, QueueContents, useCaptures } from "@/components/captures";
 import { LhMark } from "@/components/lh-mark";
 import { sessionMeta } from "@/components/sidebar";
 import { cn } from "@/lib/utils";
-import type { ChatListItem } from "@/src/core";
+import type { ChatFolderTree, ChatListItem, ChatPlacement } from "@/src/core";
 
 /** Sessions shown before "Show all". */
 export const RECENT_SESSIONS = 6;
@@ -29,13 +31,18 @@ export function recentFirst(chats: readonly ChatListItem[]): ChatListItem[] {
 	return [...chats].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export function PhoneSessionRow({ chat }: { chat: ChatListItem }) {
+export function PhoneSessionRow({ chat, onToggleDone }: { chat: ChatListItem; onToggleDone?: () => void }) {
 	return (
-		<li>
+		<li className="group/row relative">
 			<Link
 				href={`/chat/${chat.id}`}
 				data-testid="phone-session-row"
-				className="flex min-h-14 items-center gap-2 rounded-lg px-3 py-2 transition-colors hover:bg-accent"
+				data-done={chat.done ? "true" : undefined}
+				className={cn(
+					"flex min-h-14 items-center gap-2 rounded-lg px-3 py-2 transition-colors hover:bg-accent",
+					onToggleDone && "pr-11",
+					chat.done && "opacity-50",
+				)}
 			>
 				<span className="min-w-0 flex-1">
 					<span className="block truncate font-prose text-(length:--lh-prose-size)">{chat.title}</span>
@@ -45,6 +52,9 @@ export function PhoneSessionRow({ chat }: { chat: ChatListItem }) {
 					<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label="Practice session" />
 				)}
 			</Link>
+			{onToggleDone && (
+				<DoneTick done={chat.done === true} onToggle={onToggleDone} className="absolute right-2 top-1/2 size-9 -translate-y-1/2" />
+			)}
 		</li>
 	);
 }
@@ -53,13 +63,28 @@ export function PhoneSessionRow({ chat }: { chat: ChatListItem }) {
 export function PhoneHomeView({
 	captures,
 	sessions,
+	folders,
+	onNewChat,
+	onToggleDone,
 }: {
 	captures: ReturnType<typeof useCaptures>;
 	/** null while loading. */
 	sessions: readonly ChatListItem[] | null;
+	/** The Subject > Topic tree. With no subjects the screen is exactly the
+	 *  flat list it always was. */
+	folders?: ChatFolderTree;
+	/** Start a new chat in a folder (null = unfiled). */
+	onNewChat?: (placement: ChatPlacement | null) => void;
+	onToggleDone?: (chat: ChatListItem) => void;
 }) {
 	const [showAll, setShowAll] = useState(false);
-	const shown = sessions ? (showAll ? sessions : sessions.slice(0, RECENT_SESSIONS)) : null;
+	const [hideDone, toggleHideDone] = useHideDone();
+	const [collapsed, toggleCollapsed] = useCollapsedFolders();
+	const hasFolders = (folders?.subjects.length ?? 0) > 0;
+	const visible = sessions ? (hideDone ? sessions.filter((c) => !c.done) : sessions) : null;
+	// With folders, "Continue" is just the few most recent; Browse holds the rest.
+	const shown = visible ? (showAll && !hasFolders ? visible : visible.slice(0, RECENT_SESSIONS)) : null;
+	const tick = (c: ChatListItem) => (onToggleDone ? () => onToggleDone(c) : undefined);
 	return (
 		<div className="min-h-dvh">
 			<header className="flex items-center gap-2 px-4 pb-1 pt-4">
@@ -98,22 +123,52 @@ export function PhoneHomeView({
 					{shown === null ? (
 						<p className="text-sm text-muted-foreground">Loading…</p>
 					) : shown.length === 0 ? (
-						<p className="text-sm text-muted-foreground">No sessions yet.</p>
+						<p className="text-sm text-muted-foreground">{sessions && sessions.length > 0 ? "Every session is done." : "No sessions yet."}</p>
 					) : (
 						<ul data-testid="phone-sessions" className="-mx-1 flex flex-col">
-							{shown.map((c) => <PhoneSessionRow key={c.id} chat={c} />)}
+							{shown.map((c) => <PhoneSessionRow key={c.id} chat={c} onToggleDone={tick(c)} />)}
 						</ul>
 					)}
-					{sessions && sessions.length > RECENT_SESSIONS && (
+					{visible && !hasFolders && visible.length > RECENT_SESSIONS && (
 						<button
 							type="button"
 							onClick={() => setShowAll((v) => !v)}
 							className={cn("min-h-11 self-start px-1 font-ui text-xs uppercase tracking-wider text-muted-foreground")}
 						>
-							{showAll ? "Show fewer" : `Show all ${sessions.length}`}
+							{showAll ? "Show fewer" : `Show all ${visible.length}`}
 						</button>
 					)}
 				</section>
+
+				{hasFolders && folders && visible && (
+					<section aria-label="Browse by subject" data-testid="phone-browse" className="flex flex-col gap-1">
+						<div className="flex items-center justify-between">
+							<h2 className="font-ui text-xs uppercase tracking-wider text-muted-foreground">Browse by subject</h2>
+							<button
+								type="button"
+								data-testid="hide-done"
+								aria-pressed={hideDone}
+								onClick={toggleHideDone}
+								className="flex min-h-11 items-center gap-1.5 px-1 font-ui text-xs uppercase tracking-wider text-muted-foreground"
+							>
+								{hideDone ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}
+								{hideDone ? "Done hidden" : "Hide done"}
+							</button>
+						</div>
+						<GroupedSessions
+							chats={visible.filter((c) => (c.kind ?? "teach") === "teach")}
+							tree={folders}
+							renderRow={(c) => (
+								<ul key={c.id} className="flex flex-col">
+									<PhoneSessionRow chat={c} onToggleDone={tick(c)} />
+								</ul>
+							)}
+							collapsed={collapsed}
+							onToggleCollapsed={toggleCollapsed}
+							onNewChat={(p) => onNewChat?.(p)}
+						/>
+					</section>
+				)}
 			</main>
 		</div>
 	);
@@ -121,14 +176,21 @@ export function PhoneHomeView({
 
 export function PhoneHome({ initialConfigured }: { initialConfigured: boolean }) {
 	const captures = useCaptures(initialConfigured);
+	const router = useRouter();
 	const [sessions, setSessions] = useState<ChatListItem[] | null>(null);
+	const [folders, setFolders] = useState<ChatFolderTree>({ subjects: [] });
+	const [reload, setReload] = useState(0);
 
 	useEffect(() => {
 		let live = true;
 		const load = () =>
 			fetch("/api/chats", { cache: "no-store" })
-				.then((r) => (r.ok ? (r.json() as Promise<{ chats: ChatListItem[] }>) : null))
-				.then((body) => { if (live && body) setSessions(recentFirst(body.chats)); })
+				.then((r) => (r.ok ? (r.json() as Promise<{ chats: ChatListItem[]; folders?: ChatFolderTree }>) : null))
+				.then((body) => {
+					if (!live || !body) return;
+					setSessions(recentFirst(body.chats));
+					setFolders(body.folders ?? { subjects: [] });
+				})
 				.catch(() => { /* offline or restarting: the next refresh catches up */ });
 		void load();
 		const timer = setInterval(() => void load(), REFRESH_MS);
@@ -139,7 +201,22 @@ export function PhoneHome({ initialConfigured }: { initialConfigured: boolean })
 			clearInterval(timer);
 			document.removeEventListener("visibilitychange", onVisible);
 		};
+	}, [reload]);
+
+	// The done tick: show it at once, then ask the server; a refusal refetches.
+	const onToggleDone = useCallback(async (chat: ChatListItem) => {
+		const next = !chat.done;
+		setSessions((prev) => (prev ? prev.map((c) => (c.id === chat.id ? { ...c, done: next || undefined } : c)) : prev));
+		if (await folderApi.setDone(chat.id, next)) setReload((n) => n + 1);
 	}, []);
 
-	return <PhoneHomeView captures={captures} sessions={sessions} />;
+	return (
+		<PhoneHomeView
+			captures={captures}
+			sessions={sessions}
+			folders={folders}
+			onNewChat={(placement) => router.push(newChatHref(placement))}
+			onToggleDone={onToggleDone}
+		/>
+	);
 }

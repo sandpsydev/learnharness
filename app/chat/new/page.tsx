@@ -1,6 +1,6 @@
 import { NewSession } from "@/components/new-session";
-import { readSettingsWithModelDefaults } from "@/src/server";
-import { slotsConfigured } from "@/src/core";
+import { readSettingsWithModelDefaults, stores } from "@/src/server";
+import { placementLabel, resolvePlacement, slotsConfigured } from "@/src/core";
 
 export const dynamic = "force-dynamic";
 
@@ -18,13 +18,20 @@ export const dynamic = "force-dynamic";
 export default async function NewSessionPage({
 	searchParams,
 }: {
-	searchParams: Promise<{ mode?: string }>;
+	searchParams: Promise<{ mode?: string; subject?: string; topic?: string }>;
 }) {
-	const { mode } = await searchParams;
+	const { mode, subject, topic } = await searchParams;
+	// "New chat" from a folder: ?subject=<id>&topic=<id>. An id that no longer
+	// exists simply gives an unfiled draft (browse-only; the teacher never
+	// sees where a chat is filed).
+	const tree = stores.chatFolderStore.snapshot();
+	const placement = resolvePlacement(subject ? { subjectId: subject, ...(topic ? { topicId: topic } : {}) } : null, tree);
+	const label = placementLabel(placement, tree);
 	return (
 		<NewSession
 			initialConfigured={slotsConfigured(readSettingsWithModelDefaults()?.models)}
 			mode={mode === "practice" ? "practice" : mode === "miss" ? "miss" : "teach"}
+			{...(placement && label ? { folder: { placement, label } } : {})}
 		/>
 	);
 }

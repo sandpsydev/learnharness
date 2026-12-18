@@ -39,6 +39,13 @@ import type {
 	IllnessCatalogue,
 } from "./contracts.ts";
 import type { UserSettings } from "./settings.ts";
+import type {
+	ChatFolderSnapshot,
+	ChatFolderSubject,
+	ChatFolderTopic,
+	ChatPlacement,
+	FolderResult,
+} from "./chat-folders.ts";
 
 // ─── ChatStore — the session record's home (data/chats) ─────────────────────
 
@@ -75,6 +82,36 @@ export interface ChatStore {
 	 *  job cleanup are the caller's choreography (core/graph-deletion.ts +
 	 *  the DELETE route), not the store's. */
 	deleteChat(id: string): boolean;
+	/** The one-time "[Done]" conversion's title half: when the stored title
+	 *  still carries a done tag at its start or end, remove the tag and keep
+	 *  the original in titleBeforeDoneTag. True when the title changed. Like a
+	 *  rename it does not bump updatedAt. */
+	stripDoneTag(id: string): boolean;
+}
+
+// ─── ChatFolderStore — the browse-only folders and done ticks ────────────────
+
+/** Subjects, topics, each chat's place and its done tick, in ONE small file
+ *  beside the chats (data/chat-folders.json) so a folder or done change never
+ *  rewrites a chat record a running reply is saving. Browse-only: nothing here
+ *  ever reaches a model call. */
+export interface ChatFolderStore {
+	snapshot(): ChatFolderSnapshot;
+	createSubject(name: string): FolderResult<{ subject: ChatFolderSubject }>;
+	createTopic(subjectId: string, name: string): FolderResult<{ topic: ChatFolderTopic; subjectId: string }>;
+	/** Rename a subject or a topic (ids are unique across both). */
+	renameFolder(id: string, name: string): FolderResult<{ id: string; name: string }>;
+	/** Delete a subject (and its topics) or a topic. Its chats become Unfiled;
+	 *  no chat is touched. False when the id is unknown. */
+	deleteFolder(id: string): boolean;
+	/** File a chat (null = Unfiled). Validates the folder, not the chat id. */
+	placeChat(chatId: string, placement: ChatPlacement | null): FolderResult<{ placement: ChatPlacement | null }>;
+	setDone(chatId: string, done: boolean): void;
+	/** Drop everything remembered about a deleted chat. */
+	forgetChat(chatId: string): void;
+	/** The one-time "[Done]" title conversion has finished. */
+	doneTagsConverted(): boolean;
+	markDoneTagsConverted(): void;
 }
 
 // ─── GraphStore — the append-only evidence ledgers (data/graph) ──────────────

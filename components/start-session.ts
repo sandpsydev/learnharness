@@ -10,6 +10,8 @@ interface SessionCreation {
 	/** The first message when it must differ from the title (miss flow). */
 	openingText?: string;
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
+	/** File the new chat in a folder (browse-only; never sent to the teacher). */
+	folder?: { subjectId: string; topicId?: string };
 }
 
 /** Per source-composer instance. Retain a successful creation if storage

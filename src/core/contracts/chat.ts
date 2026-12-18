@@ -10,6 +10,7 @@ import type { LhMessage } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
 import type { PlanGroup, PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
+import type { ChatPlacement } from "../chat-folders.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -35,6 +36,10 @@ export interface ChatRecord {
 	messages: LhMessage[];
 	/** The session's kind — absent = teach (pre-practice records). */
 	kind?: ChatKind;
+	/** The title as the owner typed it, kept when the one-time conversion
+	 *  turned a "[Done]" tag in it into the done tick (core/chat-folders.ts
+	 *  readDoneTag). Absent on every other record. Never read by an agent. */
+	titleBeforeDoneTag?: string;
 	/** The session's plan tree (vision §2) — written by plan tools via saveTree. */
 	tree?: PlanTree;
 	/** Append-only usage log (observability, 2026-09): one entry per model
@@ -285,6 +290,12 @@ export interface ChatSummary {
  *  can't see liveness (import law: store never imports server), hence the
  *  split at exactly the record/liveness seam. */
 export interface ChatListItem extends ChatSummary {
+	/** Where the chat is filed (browse-only folders, core/chat-folders.ts).
+	 *  Absent = Unfiled. Attached by the list route from the folder file,
+	 *  never stored in the chat record. */
+	folder?: ChatPlacement;
+	/** The learner ticked the chat done. Absent = not done. */
+	done?: boolean;
 	busy: boolean;
 	/** Live compaction liveness (turn-liveness's twin): true while a
 	 *  background context compaction holds the chat's model gate. The

@@ -2,7 +2,7 @@
 
 /**
  * The phone's home screen (Pocket mode, Phase 8): what you can do from a
- * ward-sized screen. Capture a question, see tonight's questions, start a
+ * ward-sized screen. Capture a question, see the study queue, start a
  * teaching session or Explain my miss, and carry on with a session you had
  * open. The graph, settings, the Anki review panel and PDF / SlideScribe
  * import stay on the Mac, so nothing here links to them.
@@ -11,7 +11,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ClipboardXIcon, DumbbellIcon, PlusIcon } from "lucide-react";
-import { CaptureBox, CaptureRow, useCaptures } from "@/components/captures";
+import { CaptureBox, QueueContents, useCaptures } from "@/components/captures";
 import { LhMark } from "@/components/lh-mark";
 import { sessionMeta } from "@/components/sidebar";
 import { cn } from "@/lib/utils";
@@ -73,13 +73,11 @@ export function PhoneHomeView({
 				</section>
 
 				{captures.captures.length > 0 && (
-					<section aria-label="Tonight's questions" data-testid="tonights-questions" className="flex flex-col gap-2">
+					<section aria-label="Study queue" data-testid="tonights-questions" className="flex flex-col gap-2">
 						<h2 className="font-ui text-xs uppercase tracking-wider text-muted-foreground">
-							Tonight&apos;s questions · {captures.captures.length}
+							Study queue · {captures.captures.length}
 						</h2>
-						<ul className="flex flex-col gap-2">
-							{captures.captures.map((c) => <CaptureRow key={c.id} capture={c} actions={captures} />)}
-						</ul>
+						<QueueContents captures={captures.captures} actions={captures} />
 					</section>
 				)}
 

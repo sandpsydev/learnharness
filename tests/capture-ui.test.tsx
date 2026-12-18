@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
-import { CaptureBox, CaptureRow, NO_PATIENT_IDENTIFIERS } from "../components/captures.tsx";
+import { CaptureBox, CaptureRow, NO_PATIENT_IDENTIFIERS, splitQueue } from "../components/captures.tsx";
 import type { useCaptures } from "../components/captures.tsx";
 
 const noop = async () => {};
@@ -38,5 +38,23 @@ describe("capture row", () => {
 		for (const id of ["capture-start", "capture-done", "capture-delete"]) {
 			assert.ok(document.querySelector(`[data-testid="${id}"]`), id);
 		}
+	});
+});
+
+describe("study queue grouping", () => {
+	const item = (id: string, over: Record<string, unknown> = {}) =>
+		({ id, text: id, status: "open" as const, createdAt: `2026-12-18T00:00:0${id.length % 9}.000Z`, updatedAt: "", ...over });
+
+	it("keeps captured questions loose and groups each list by name, in the order sent", () => {
+		const { loose, groups } = splitQueue([
+			item("q1"),
+			item("b3", { list: "B list", position: 2 }),
+			item("b1", { list: "B list", position: 0 }),
+			item("a1", { list: "A list", position: 0 }),
+			item("b2", { list: "B list", position: 1 }),
+		]);
+		assert.deepEqual(loose.map((c) => c.id), ["q1"]);
+		assert.deepEqual(groups.map((g) => g.name), ["A list", "B list"]);
+		assert.deepEqual(groups[1]!.items.map((c) => c.id), ["b1", "b2", "b3"]);
 	});
 });

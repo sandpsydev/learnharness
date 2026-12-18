@@ -42,7 +42,7 @@ function assertNoMacOnlyActions(document: Document, where: string) {
 	assert.equal(document.querySelectorAll('input[type="file"]').length, 0, `${where}: no file control`);
 }
 
-const captureState = (captures: Array<{ id: string; text: string }> = []) => ({
+const captureState = (captures: Array<{ id: string; text: string; list?: string; position?: number }> = []) => ({
 	captures: captures.map((c) => ({ ...c, status: "open" as const, createdAt: "", updatedAt: "" })),
 	error: null, busyId: null,
 	add: async () => null, markDone: noop, remove: noop, start: noop, refresh: noop,
@@ -116,11 +116,22 @@ describe("the phone home", () => {
 		assert.equal(document.querySelector('[data-testid="tonights-questions"]'), null, "nothing waiting, no empty card");
 	});
 
-	it("lists tonight's questions with start, done and delete", () => {
+	it("lists the study queue with start, done and delete", () => {
 		const document = documentFor(<PhoneHomeView captures={captureState([{ id: "cp_1", text: "Why is the QT long?" }])} sessions={[]} />);
 		const card = document.querySelector('[data-testid="tonights-questions"]')!;
 		assert.ok(card.textContent!.includes("Why is the QT long?"));
 		for (const id of ["capture-start", "capture-done", "capture-delete"]) assert.ok(card.querySelector(`[data-testid="${id}"]`), id);
+	});
+
+	it("shows a topic list as its own closed group with a count, next to the captured questions", () => {
+		const list = Array.from({ length: 80 }, (_, i) => ({ id: `cp_l${i}`, text: `Synthetic topic ${i}`, list: "Synthetic list", position: i }));
+		const document = documentFor(<PhoneHomeView captures={captureState([{ id: "cp_1", text: "Why is the QT long?" }, ...list])} sessions={[]} />);
+		const card = document.querySelector('[data-testid="tonights-questions"]')!;
+		assert.ok(card.textContent!.includes("Study queue · 81"));
+		assert.equal(card.querySelectorAll('[data-testid="capture-row"]').length, 1, "only the captured question; the list is closed");
+		assert.ok(card.querySelector('[data-testid="queue-group-toggle"]')!.textContent!.includes("Synthetic list · 80"));
+		assert.equal(card.querySelector('[data-testid="queue-group-toggle"]')!.getAttribute("aria-expanded"), "false");
+		assert.ok(!card.textContent!.includes("Tonight"));
 	});
 
 	it("starts a teaching session or Explain my miss from two big links", () => {

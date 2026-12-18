@@ -44,6 +44,30 @@ export const captureStore: CaptureStore = {
 		writeAll([...readAll(), item]);
 		return item;
 	},
+	addMany(list, entries) {
+		const existing = readAll();
+		const inList = existing.filter((c) => c.list === list);
+		const seen = new Set(inList.map((c) => c.text));
+		let position = inList.reduce((max, c) => Math.max(max, c.position ?? -1), -1) + 1;
+		const now = new Date().toISOString();
+		const added: CaptureItem[] = [];
+		for (const entry of entries) {
+			if (seen.has(entry.text)) continue;
+			seen.add(entry.text);
+			added.push({
+				id: `cp_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
+				text: entry.text,
+				status: "open",
+				createdAt: now,
+				updatedAt: now,
+				list,
+				...(entry.section ? { section: entry.section } : {}),
+				position: position++,
+			});
+		}
+		if (added.length > 0) writeAll([...existing, ...added]);
+		return { added, skipped: entries.length - added.length };
+	},
 	get: (id) => readAll().find((c) => c.id === id) ?? null,
 	list: (status) =>
 		readAll()

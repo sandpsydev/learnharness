@@ -16,7 +16,7 @@ import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { SessionStarter } from "@/components/start-session";
-import { TonightsQuestions } from "@/components/captures";
+import { StudyQueue } from "@/components/captures";
 import { ReviewPanel, useReview } from "@/components/review-panel";
 import type { TurnUsage } from "@/src/core";
 
@@ -236,7 +236,7 @@ export function Home({
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
 					{mode === "review" ? <ReviewPanel review={review} /> : null}
-					<TonightsQuestions />
+					<StudyQueue />
 					<ComposerActions
 						picker={(practiceProps.length > 0 || mode === "practice") && (
 							<NodePickerControl

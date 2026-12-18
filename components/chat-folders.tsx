@@ -12,9 +12,9 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { MenuShell } from "@/components/menu-shell";
-import { ChevronDownIcon, ChevronRightIcon, CircleCheckIcon, CircleIcon, EllipsisIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, CircleCheckIcon, CircleHelpIcon, CircleIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { groupChats, type ChatFolderTree, type ChatPlacement, type GroupableChat } from "@/src/core";
+import { groupChats, type ChatFolderTree, type ChatPlacement, type GroupableChat, type QuizScope } from "@/src/core";
 
 // ─── Talking to the folder routes ────────────────────────────────────────────
 
@@ -243,6 +243,7 @@ function FolderHeader({
 	collapsed,
 	onToggle,
 	onNewChat,
+	onQuiz,
 	onMenu,
 }: {
 	name: string;
@@ -251,6 +252,8 @@ function FolderHeader({
 	collapsed: boolean;
 	onToggle: () => void;
 	onNewChat?: () => void;
+	/** Open the lesson quiz for this folder. */
+	onQuiz?: () => void;
 	onMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
 	const Chevron = collapsed ? ChevronRightIcon : ChevronDownIcon;
@@ -278,6 +281,19 @@ function FolderHeader({
 				</span>
 				<span className="ml-auto pl-2 text-[10px] tabular-nums text-muted-foreground/70">{count}</span>
 			</button>
+			{onQuiz && (
+				<button
+					type="button"
+					data-testid="folder-quiz"
+					aria-label={`Quiz ${name}`}
+					title={`Quiz ${name}`}
+					onClick={onQuiz}
+					className="flex size-6 shrink-0 items-center justify-center gap-1 rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/folder:opacity-100 max-sm:h-9 max-sm:w-auto max-sm:px-2 max-sm:opacity-100"
+				>
+					<CircleHelpIcon className="size-3.5" />
+					<span className="hidden text-xs max-sm:inline">Quiz</span>
+				</button>
+			)}
 			{onNewChat && (
 				<button
 					type="button"
@@ -315,6 +331,7 @@ export function GroupedSessions<T extends GroupableChat>({
 	collapsed,
 	onToggleCollapsed,
 	onNewChat,
+	onQuiz,
 	manage,
 }: {
 	chats: readonly T[];
@@ -324,6 +341,8 @@ export function GroupedSessions<T extends GroupableChat>({
 	onToggleCollapsed: (folderId: string) => void;
 	/** Start a new chat in this folder (null = Unfiled). */
 	onNewChat: (placement: ChatPlacement | null) => void;
+	/** Open the lesson quiz for a Subject or Topic folder. */
+	onQuiz?: (scope: QuizScope) => void;
 	manage?: FolderManage;
 }) {
 	const grouped = groupChats(chats, tree);
@@ -401,6 +420,7 @@ export function GroupedSessions<T extends GroupableChat>({
 				collapsed={collapsed.has(id)}
 				onToggle={() => onToggleCollapsed(id)}
 				onNewChat={() => onNewChat(placement)}
+				{...(onQuiz && count > 0 ? { onQuiz: () => onQuiz(level === 0 ? { subject: id } : { topic: id }) } : {})}
 				{...(manage ? { onMenu: (e: React.MouseEvent<HTMLButtonElement>) => openMenu(e, { id, level, name, count }) } : {})}
 			/>
 		);
@@ -464,6 +484,20 @@ export function GroupedSessions<T extends GroupableChat>({
 					preferredSide="down"
 					menuClass="flex w-56 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
 				>
+					{onQuiz && menuFor.count > 0 && (
+						<button
+							type="button"
+							data-testid="folder-menu-quiz"
+							onClick={() => {
+								const { id, level } = menuFor;
+								closeMenu();
+								onQuiz(level === 0 ? { subject: id } : { topic: id });
+							}}
+							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+						>
+							Quiz
+						</button>
+					)}
 					{menuFor.level === 0 && (
 						<button
 							type="button"

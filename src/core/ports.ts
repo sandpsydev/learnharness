@@ -46,6 +46,7 @@ import type {
 	ChatPlacement,
 	FolderResult,
 } from "./chat-folders.ts";
+import type { LastQuiz, QuizHistoryEntry, QuizOutcome } from "./lesson-quiz.ts";
 
 // ─── ChatStore — the session record's home (data/chats) ─────────────────────
 
@@ -112,6 +113,25 @@ export interface ChatFolderStore {
 	/** The one-time "[Done]" title conversion has finished. */
 	doneTagsConverted(): boolean;
 	markDoneTagsConverted(): void;
+}
+
+// ─── QuizResultStore — what the lesson quiz remembers ────────────────────────
+
+/** How each lesson-quiz answer went, in ONE small file beside the chats
+ *  (data/lesson-quiz.json). Never inside a chat record (lessons are never
+ *  written by a quiz) and never read by a model call. */
+export interface QuizResultStore {
+	/** The newest quiz answer for each question id. */
+	history(): Record<string, QuizHistoryEntry>;
+	/** The newest full quiz touching each lesson: right and asked, as plain
+	 *  counts. A "Redo missed" round teaches the ordering but is not a quiz of
+	 *  its own, so it never replaces this note. */
+	lastQuizByChat(): Record<string, LastQuiz>;
+	/** Record one answer in a round (the round is created by its first answer;
+	 *  answering the same question again in the same round replaces it). */
+	record(answer: { roundId: string; scope: string; questionId: string; chatId: string; outcome: QuizOutcome; redo?: boolean }): void;
+	/** Drop everything remembered about a deleted lesson. */
+	forgetChat(chatId: string): void;
 }
 
 // ─── GraphStore — the append-only evidence ledgers (data/graph) ──────────────

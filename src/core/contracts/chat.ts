@@ -11,6 +11,7 @@ import type { Phase3 } from "../phases.ts";
 import type { PlanGroup, PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
 import type { ChatPlacement } from "../chat-folders.ts";
+import type { LastQuiz } from "../lesson-quiz.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -296,6 +297,9 @@ export interface ChatListItem extends ChatSummary {
 	folder?: ChatPlacement;
 	/** The learner ticked the chat done. Absent = not done. */
 	done?: boolean;
+	/** The newest lesson quiz that touched this chat, as plain information
+	 *  (never a due date). Attached by the list route from the quiz file. */
+	lastQuiz?: LastQuiz;
 	busy: boolean;
 	/** Live compaction liveness (turn-liveness's twin): true while a
 	 *  background context compaction holds the chat's model gate. The

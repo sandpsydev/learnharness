@@ -8,6 +8,7 @@ export * from "./chat-handler.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
 export * from "./chat-folders.ts";
+export * from "./lesson-quiz.ts";
 export * from "./graph.ts";
 export * from "./graph-organizer.ts";
 export * from "./placement.ts";

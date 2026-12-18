@@ -250,6 +250,18 @@ The owner asked for a labelled picture of one structure (the lactiferous sinus) 
 - **Fallback.** If the finder judges the missing part minor it confirms by calling show_image again and the library picture is shown. If the web finds nothing better, or the finder runs out of steps, the held-back library picture is shown as the closest match with what it lacks said plainly.
 - Unchanged: look before show, the crop, the credit line, a doubtful match becomes a link, the step budget (16), a partial outside picture is shown as before, and the recap's picture lookups.
 
+## Chat folders and the done tick (owner request 2026-12-18)
+
+A way to browse the teaching list by rotation, with no effect on teaching.
+
+- **Browse only.** Subject, then Topic inside a subject (for example Surgery, then Uro), then chats. Folder names, where a chat sits and the done tick are never sent to the teacher or any other model call, and no instruction text changed. Nothing in `src/agent` reads them (a test pins this).
+- **One small file.** Subjects, topics, each chat's place and the done ticks live in `chat-folders.json` in the data folder, never inside the chat records. A folder move or a tick therefore never rewrites a chat file, so it cannot race a running reply (or a reply running in another server process) or lose chat content. A data folder without the file reads as no folders.
+- **Nothing disappears.** Chats with no folder, or whose folder was deleted, show under Unfiled. Deleting a subject or topic moves its chats to Unfiled and deletes no chat.
+- **Where.** The sidebar's session list (Teaching and All views, not while searching) and the phone home's Browse section. Practice sessions are not filed. Newest first inside every group; groups collapse.
+- **New chat in a folder.** The `+` on a subject or topic opens the normal new-lesson draft and files the new chat there.
+- **Done tick.** A click marks a chat done or not done; done chats are dimmed, and a toggle hides them. The first list read after upgrading converts a "[done]" tag at the start or end of a title (any case, also "[Done}") into the tick and removes it from the title. The original title stays in the chat file as `titleBeforeDoneTag`. A chat with a running reply is skipped and converted on a later read.
+- **Routes** (the UI's own): `GET/POST /api/chat-folders`, `PUT/DELETE /api/chat-folders/[id]`, `PUT /api/chats/[id]/folder`, `PUT /api/chats/[id]/done`; `GET /api/chats` also returns `folders`, and `POST /api/chats` accepts `folder`.
+
 ## Repo / workflow
 
 - Public GitHub fork of `amosblomqvist/learnharness` under the owner's account; work on branch `medical` (the fork's default branch); `main` mirrors upstream and is merged into `medical` periodically.

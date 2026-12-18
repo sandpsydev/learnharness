@@ -17,6 +17,7 @@ import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
+import { readDoneTag } from "../core/chat-folders.ts";
 
 function chatFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
@@ -195,6 +196,22 @@ function deleteChat(id: string): boolean {
 	}
 }
 
+/** Title half of the one-time done-tag conversion (see ChatStore.stripDoneTag).
+ *  A plain read-modify-write like renameChat: the whole read and write is one
+ *  synchronous block, and the caller skips chats with a running reply. The
+ *  original title is kept so nothing the owner typed is lost. Silent: the
+ *  caller's done tick announces the list change. */
+function stripDoneTag(id: string): boolean {
+	const record = getChat(id);
+	if (!record) return false;
+	const read = readDoneTag(record.title);
+	if (!read.tagged) return false;
+	record.titleBeforeDoneTag ??= record.title;
+	record.title = read.title || "Untitled session";
+	writeChat(record);
+	return true;
+}
+
 /** Persist the session plan tree (plan tools call this in execute). */
 function saveTree(id: string, tree: PlanTree): void {
 	const record = getChat(id);
@@ -214,6 +231,7 @@ export const chatStore: ChatStore = {
 	saveSettings,
 	renameChat,
 	deleteChat,
+	stripDoneTag,
 	appendTurnUsage,
 	appendExtractionUsage,
 };

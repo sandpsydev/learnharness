@@ -16,7 +16,7 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, ExplainMissAction, ExplainMissActive, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
-import { MISS_SESSION_TITLE, type ChatSettings, type GraphSnapshot } from "@/src/core";
+import { MISS_SESSION_TITLE, type ChatPlacement, type ChatSettings, type GraphSnapshot } from "@/src/core";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
  *  bar lifts — resolved nodes as the learner SAW them at pick time. */
@@ -49,6 +49,7 @@ export async function startDraftSession(
 	picks?: readonly DraftPick[],
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
+	folder?: ChatPlacement,
 ): Promise<string | null> {
 	const t = text.trim();
 	if (!t) return null;
@@ -61,10 +62,10 @@ export async function startDraftSession(
 	// version), so question-bank wording never reaches the sidebar.
 	return starter.start(
 		mode === "miss"
-			? { title: MISS_SESSION_TITLE, flow: "miss", openingText: t }
+			? { title: MISS_SESSION_TITLE, flow: "miss", openingText: t, ...(folder ? { folder } : {}) }
 			: mode === "practice"
 			? { title: t, kind: "practice", ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
-			: { title: t },
+			: { title: t, ...(folder ? { folder } : {}) },
 		fetchLike,
 		settingsIdentity,
 	);
@@ -89,7 +90,11 @@ export function DraftShell({
 	onExplainMiss,
 	onLeaveMiss,
 	overlay,
+	folderLabel,
 }: {
+	/** "Surgery › Uro": where this chat will be filed (a new chat started from
+	 *  a folder). Shown under the description; only the owner sees it. */
+	folderLabel?: string;
 	busy: boolean;
 	text: string;
 	onChange: (v: string) => void;
@@ -185,11 +190,13 @@ export function DraftShell({
 								<ConversationEmptyState
 									title={mode === "practice" ? "New practice session" : mode === "miss" ? "Explain my miss" : "New session"}
 									description={
-										mode === "practice"
+										(mode === "practice"
 											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
 											: mode === "miss"
 												? "Paste a question you got wrong, or a screenshot with ⌘V, and say which option you chose. The correct answer and the bank’s explanation are optional."
-												: "The teacher will open by probing what you already know."
+												: "The teacher will open by probing what you already know.") +
+										// Browse-only note for the owner; the teacher never sees it.
+										(folderLabel && mode !== "practice" ? ` This chat will be filed in ${folderLabel}.` : "")
 									}
 								/>
 							</ConversationContent>
@@ -260,7 +267,16 @@ export function DraftShell({
 	);
 }
 
-export function NewSession({ initialConfigured, mode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" | "miss" }) {
+export function NewSession({
+	initialConfigured,
+	mode = "teach",
+	folder,
+}: {
+	initialConfigured: boolean;
+	mode?: "teach" | "practice" | "miss";
+	/** A new chat started from a folder's + button: where to file it. */
+	folder?: { placement: ChatPlacement; label: string };
+}) {
 	const router = useRouter();
 	const [text, setText] = useState("");
 	/* The draft MIRROR ("nothing gets lost" round, 2026-10-01): the shell's
@@ -340,7 +356,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 		setBusy(true);
 		setStartError(false);
 		void startDraftSession(draft, fetch, mode === "practice" || mode === "miss" ? mode : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong))
+			starterRef.current, JSON.stringify(catalog?.slots.strong), mode === "practice" ? undefined : folder?.placement)
 			.then((target) => {
 				if (target) router.push(target);
 				else { startingRef.current = false; setBusy(false); }
@@ -350,7 +366,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				setBusy(false);
 				setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode]);
+	}, [router, configured, zeroKeys, catalog, mode, folder]);
 
 	return (
 		<>
@@ -366,6 +382,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				onClearPicks={() => applyPicks([])}
 				onExplainMiss={() => router.push("/chat/new?mode=miss")}
 				onLeaveMiss={() => router.push("/chat/new")}
+				{...(folder ? { folderLabel: folder.label } : {})}
 				overlay={
 					// THE PICKER (owner round 10b): hosted INSIDE the content
 					// column — absolute inset-0 resolves to the column's relative

@@ -8,6 +8,7 @@
 
 import { captureStore } from "../store/captures.ts";
 import { chatStore } from "../store/chats.ts";
+import { chatFolderStore } from "../store/chat-folders.ts";
 import { graphStore } from "../store/graph.ts";
 import { jobStore } from "../store/jobs.ts";
 import { libraryStore } from "../store/library.ts";
@@ -20,6 +21,7 @@ import { readSettingsWithModelDefaults } from "./model-defaults.ts";
 /** The wired adapters. Satisfies core/graph.ts's GraphDeps structurally. */
 export const stores = {
 	chatStore,
+	chatFolderStore,
 	graphStore,
 	jobStore,
 	settingsStore,

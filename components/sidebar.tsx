@@ -7,7 +7,17 @@ import { MenuShell } from "@/components/menu-shell";
 import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import { AnkiDialog } from "@/components/anki-dialog";
 import type { ChatDeleteMode } from "@/src/core";
-import { DumbbellIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { DumbbellIcon, EyeIcon, EyeOffIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import {
+	DoneTick,
+	FolderNameInput,
+	GroupedSessions,
+	MoveTargets,
+	folderApi,
+	newChatHref,
+	useCollapsedFolders,
+	useHideDone,
+} from "@/components/chat-folders";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -21,7 +31,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { fuzzyScore } from "@/src/core";
 import { useServerEvent, useServerResync } from "@/components/server-events";
-import type { ChatListItem } from "@/src/core";
+import type { ChatFolderTree, ChatListItem, ChatPlacement } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
 
@@ -293,26 +303,33 @@ export function SessionRow({
 	onOpen,
 	kbdSelected = false,
 	onContextMenu,
+	onToggleDone,
 }: {
 	chat: ChatListItem;
 	active: boolean;
 	onOpen: () => void;
+	/** The done tick (browse folders, 2026-12-18): when given, the row
+	 *  carries a tick button; done rows are dimmed. Absent = the plain row. */
+	onToggleDone?: () => void;
 	/** Keyboard-cycle highlight (shortcut wave A: Alt+↑/↓ + Alt+Enter) —
 	 *  visually distinct from the active session, which stays filled. */
 	kbdSelected?: boolean;
 	/** Right-click opens the context menu (wave 6: Rename / Delete). */
 	onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
-	return (
+	const row = (
 		<button
 			type="button"
 			onClick={onOpen}
 			onContextMenu={onContextMenu}
 			data-testid={kbdSelected ? "session-row-kbd" : "session-row"}
+			data-done={chat.done ? "true" : undefined}
 			className={cn(
 				"relative mb-0.5 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent",
 				active && "bg-accent",
 				kbdSelected && !active && "bg-accent/60 ring-1 ring-border",
+				onToggleDone && "pr-9",
+				chat.done && "opacity-50",
 			)}
 		>
 			<SessionStatus busy={chat.busy || chat.compacting} />
@@ -332,6 +349,17 @@ export function SessionRow({
 				<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label="Practice session" />
 			)}
 		</button>
+	);
+	if (!onToggleDone) return row;
+	return (
+		<div className="group/row relative">
+			{row}
+			<DoneTick
+				done={chat.done === true}
+				onToggle={onToggleDone}
+				className="absolute right-2 top-1/2 -translate-y-1/2"
+			/>
+		</div>
 	);
 }
 
@@ -394,6 +422,12 @@ const KIND_FILTER_KEY = "lh:session-kind-filter";
 function SessionsSidebar() {
 	const { open, toggle } = useSidebar();
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
+	// Browse-only folders (2026-12-18): the Subject > Topic tree rides the
+	// list fetch; collapse state and the hide-done toggle persist client-side.
+	const [tree, setTree] = useState<ChatFolderTree>({ subjects: [] });
+	const [collapsed, toggleCollapsed] = useCollapsedFolders();
+	const [hideDone, toggleHideDone] = useHideDone();
+	const [creatingSubject, setCreatingSubject] = useState(false);
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
 	useEffect(() => {
@@ -425,6 +459,7 @@ function SessionsSidebar() {
 		if (list && kindFilter !== "all") {
 			list = list.filter((c) => (c.kind ?? "teach") === kindFilter);
 		}
+		if (list && hideDone) list = list.filter((c) => !c.done);
 		if (!list) return list;
 		if (!q) return list;
 		return list
@@ -432,7 +467,11 @@ function SessionsSidebar() {
 			.filter((r): r is { c: (typeof list)[number]; score: number } => r.score !== null)
 			.sort((a, b) => b.score - a.score)
 			.map((r) => r.c);
-	}, [chats, query, kindFilter]);
+	}, [chats, query, kindFilter, hideDone]);
+	// Grouped by folder only while there is something to group by and the
+	// learner is browsing: a search result stays one ranked list (the keyboard
+	// walk follows it), and the practice view has no folders.
+	const grouped = tree.subjects.length > 0 && query.trim() === "" && kindFilter !== "practice";
 
 	const refreshInFlightRef = useRef(false);
 	const refresh = useCallback(async () => {
@@ -443,8 +482,9 @@ function SessionsSidebar() {
 		refreshInFlightRef.current = true;
 		try {
 			const res = await fetch("/api/chats", { cache: "no-store" });
-			const d = (await res.json()) as { chats: ChatListItem[] };
+			const d = (await res.json()) as { chats: ChatListItem[]; folders?: ChatFolderTree };
 			setChats(d.chats);
+			setTree(d.folders ?? { subjects: [] });
 		} catch {
 			// a transient failure keeps the last snapshot
 			setChats((prev) => prev ?? []);
@@ -549,6 +589,8 @@ function SessionsSidebar() {
 	   right-clicked — assigned into a ref before the state flip so the
 	   shell measures it on its first (hidden) pass. */
 	const [ctxChatId, setCtxChatId] = useState<string | null>(null);
+	// The chat menu's second page: "Move to…" lists the folders.
+	const [ctxView, setCtxView] = useState<"main" | "move">("main");
 	const ctxAnchorRef = useRef<HTMLElement | null>(null);
 	const [renamingId, setRenamingId] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<ChatListItem | null>(null);
@@ -558,6 +600,7 @@ function SessionsSidebar() {
 	const openContext = (e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => {
 		e.preventDefault(); // suppress the native menu
 		ctxAnchorRef.current = e.currentTarget;
+		setCtxView("main");
 		setCtxChatId(chat.id);
 	};
 
@@ -609,6 +652,26 @@ function SessionsSidebar() {
 		}
 	}, []);
 
+	// Done tick and move (browse folders): patch the row instantly, then ask
+	// the server; a refusal refetches so the list shows the truth.
+	const toggleDone = useCallback(
+		async (chat: ChatListItem) => {
+			const next = !chat.done;
+			setChats((prev) => (prev ? prev.map((c) => (c.id === chat.id ? { ...c, done: next || undefined } : c)) : prev));
+			if (await folderApi.setDone(chat.id, next)) void refresh();
+		},
+		[refresh],
+	);
+	const moveChat = useCallback(
+		async (chatId: string, placement: ChatPlacement | null) => {
+			setChats((prev) =>
+				prev ? prev.map((c) => (c.id === chatId ? { ...c, folder: placement ?? undefined } : c)) : prev,
+			);
+			if (await folderApi.move(chatId, placement)) void refresh();
+		},
+		[refresh],
+	);
+
 	// Delete success: patch the list instantly (the poll is the backstop),
 	// navigate home if the open session died (the chat view unmounts —
 	// drafts die with it, no orphan bubbles), and announce the graph
@@ -639,7 +702,9 @@ function SessionsSidebar() {
 	// buttons, so the index matches).
 	useEffect(() => {
 		if (kbdIndex === null) return;
-		listRef.current?.querySelectorAll("button")[kbdIndex]?.scrollIntoView({ block: "nearest" });
+		listRef.current
+			?.querySelectorAll('[data-testid="session-row"], [data-testid="session-row-kbd"]')
+			[kbdIndex]?.scrollIntoView({ block: "nearest" });
 	}, [kbdIndex]);
 
 	useEffect(() => {
@@ -648,6 +713,30 @@ function SessionsSidebar() {
 		// Opening + navigation refetch; while open, the events channel owns
 		// freshness (S6) — no interval, nothing standing.
 	}, [open, pathname, refresh]);
+
+	const renderSessionRow = (c: ChatListItem, i: number) =>
+		renamingId === c.id ? (
+			<RenameRow
+				key={c.id}
+				chat={c}
+				onCommit={(next) => void commitRename(c.id, next)}
+				onCancel={() => setRenamingId(null)}
+			/>
+		) : (
+			<SessionRow
+				key={c.id}
+				chat={c}
+				active={pathname === `/chat/${c.id}`}
+				kbdSelected={i >= 0 && i === kbdIndex}
+				onOpen={() => {
+					setKbdIndex(null);
+					router.push(`/chat/${c.id}`);
+				}}
+				onContextMenu={(e) => openContext(e, c)}
+				onToggleDone={() => void toggleDone(c)}
+			/>
+		);
+	const ctxChat = ctxChatId === null ? undefined : chats?.find((c) => c.id === ctxChatId);
 
 	return (
 		<aside
@@ -784,6 +873,32 @@ function SessionsSidebar() {
 						<SearchIcon className="pointer-events-none absolute left-1.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground/70" />
 					</span>
 					</Hint>
+					{/* Browse folders (2026-12-18): make a subject; hide the chats
+					    ticked done. Both are quiet icon buttons beside the search. */}
+					<button
+						type="button"
+						data-testid="new-subject"
+						aria-label="New subject"
+						title="New subject"
+						onClick={() => setCreatingSubject(true)}
+						className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					>
+						<FolderPlusIcon className="size-3.5" />
+					</button>
+					<button
+						type="button"
+						data-testid="hide-done"
+						aria-pressed={hideDone}
+						aria-label={hideDone ? "Show done chats" : "Hide done chats"}
+						title={hideDone ? "Show done chats" : "Hide done chats"}
+						onClick={toggleHideDone}
+						className={cn(
+							"flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground",
+							hideDone ? "bg-accent text-foreground" : "text-muted-foreground",
+						)}
+					>
+						{hideDone ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
+					</button>
 				</div>
 
 				{/* The three-way filter, HEADING THE LIST (owner round 8b,
@@ -813,35 +928,48 @@ function SessionsSidebar() {
 				</div>
 
 				<div ref={listRef} className="flex-1 overflow-y-auto p-2">
+					{creatingSubject && (
+						<FolderNameInput
+							placeholder="New subject"
+							label="New subject name"
+							onSubmit={async (name) => {
+								const err = await folderApi.createSubject(name);
+								if (!err) {
+									setCreatingSubject(false);
+									void refresh();
+								}
+								return err;
+							}}
+							onCancel={() => setCreatingSubject(false)}
+						/>
+					)}
 					{shown === null ? (
 						<div className="px-2 py-4 text-xs text-muted-foreground">Loading…</div>
+					) : grouped ? (
+						<>
+							<GroupedSessions
+								chats={shown.filter((c) => (c.kind ?? "teach") === "teach")}
+								tree={tree}
+								renderRow={(c) => renderSessionRow(c, -1)}
+								collapsed={collapsed}
+								onToggleCollapsed={toggleCollapsed}
+								onNewChat={(placement) => router.push(newChatHref(placement))}
+								manage={{ api: folderApi, onChanged: () => void refresh() }}
+							/>
+							{/* Practice sessions are not filed: they keep their own short list. */}
+							{shown.some((c) => (c.kind ?? "teach") === "practice") && (
+								<div data-testid="practice-group" className="mt-2">
+									<div className="px-2 py-1 text-xs font-medium uppercase tracking-wider text-muted-foreground/70">Practice</div>
+									{shown.filter((c) => (c.kind ?? "teach") === "practice").map((c) => renderSessionRow(c, -1))}
+								</div>
+							)}
+						</>
 					) : shown.length === 0 ? (
 						<div className="px-2 py-4 text-xs text-muted-foreground">
-							{query.trim() ? "No sessions match." : "No sessions yet."}
+							{query.trim() ? "No sessions match." : hideDone && (chats?.length ?? 0) > 0 ? "Every session is done." : "No sessions yet."}
 						</div>
 					) : (
-						shown.map((c, i) =>
-							renamingId === c.id ? (
-								<RenameRow
-									key={c.id}
-									chat={c}
-									onCommit={(next) => void commitRename(c.id, next)}
-									onCancel={() => setRenamingId(null)}
-								/>
-							) : (
-								<SessionRow
-									key={c.id}
-									chat={c}
-									active={pathname === `/chat/${c.id}`}
-									kbdSelected={i === kbdIndex}
-									onOpen={() => {
-										setKbdIndex(null);
-										router.push(`/chat/${c.id}`);
-									}}
-									onContextMenu={(e) => openContext(e, c)}
-								/>
-							),
-						)
+						shown.map((c, i) => renderSessionRow(c, i))
 					)}
 				</div>
 
@@ -887,6 +1015,30 @@ function SessionsSidebar() {
 						    hairline — the block is info + a stateful affordance, the
 						    actions above it. Fetched on menu open (the block mounts WITH
 						    the menu); 409 = benign. Renders nothing on a failed read. */}
+						{ctxView === "move" ? (
+							<>
+								<button
+									type="button"
+									data-testid="ctx-move-back"
+									onClick={() => setCtxView("main")}
+									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+								>
+									‹ Move to
+								</button>
+								<div className="my-0.5 border-t border-border/60" aria-hidden="true" />
+								<MoveTargets
+									tree={tree}
+									current={ctxChat?.folder}
+									onPick={(placement) => {
+										const id = ctxChatId;
+										setCtxChatId(null);
+										setCtxView("main");
+										void moveChat(id, placement);
+									}}
+								/>
+							</>
+						) : (
+						<>
 						<button
 							type="button"
 							data-testid="ctx-rename"
@@ -898,6 +1050,30 @@ function SessionsSidebar() {
 						>
 							Rename
 						</button>
+						{/* Browse folders (2026-12-18): the done tick and the move, for a
+						    chat that lives in the teaching list. */}
+						<button
+							type="button"
+							data-testid="ctx-done"
+							onClick={() => {
+								const target = ctxChat;
+								setCtxChatId(null);
+								if (target) void toggleDone(target);
+							}}
+							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+						>
+							{ctxChat?.done ? "Mark not done" : "Mark done"}
+						</button>
+						{(ctxChat?.kind ?? "teach") === "teach" && (
+							<button
+								type="button"
+								data-testid="ctx-move"
+								onClick={() => setCtxView("move")}
+								className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+							>
+								Move to…
+							</button>
+						)}
 						{/* Export as Markdown (owner, release polish 2026-10-06): the
 					    session-markdown engine's user-facing debut — same-origin
 						    anchor download; the route's Content-Disposition names the
@@ -949,6 +1125,8 @@ function SessionsSidebar() {
 						</button>
 						<div className="my-0.5 border-t border-border/60" aria-hidden="true" />
 						<CoverageMenuBlock chatId={ctxChatId} />
+						</>
+						)}
 					</MenuShell>
 				)}
 

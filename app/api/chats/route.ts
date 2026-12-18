@@ -1,6 +1,6 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
 import { missSessionTitle, newGraphContextMessage, newMissFlowMessage, type GraphContextPick } from "@/src/core";
-import { compactionInFlight, createStampedChat, isTurnRunning, listChats, stores, titleFromPrompt } from "@/src/server";
+import { compactionInFlight, convertDoneTagsOnce, createStampedChat, isTurnRunning, listChats, placementFromBody, stores, titleFromPrompt, withFolderState } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -11,16 +11,33 @@ import type { ChatListItem } from "@/src/core";
  *  (a running spinner per row would double-signal them), so busy means
  *  exactly "a teach turn is in flight". */
 export async function GET() {
-	const chats: ChatListItem[] = listChats().map((c) => ({
-		...c,
-		busy: isTurnRunning(c.id),
-		compacting: compactionInFlight(c.id),
-	}));
-	return Response.json({ chats });
+	// The one-time "[Done]" title tag to done tick conversion rides the first
+	// list read (a no-op once finished); see convertDoneTagsOnce.
+	convertDoneTagsOnce();
+	const { chats, folders } = withFolderState(
+		listChats().map((c) => ({
+			...c,
+			busy: isTurnRunning(c.id),
+			compacting: compactionInFlight(c.id),
+		})) satisfies ChatListItem[],
+	);
+	// folders: the Subject > Topic tree, so one fetch draws the grouped list.
+	return Response.json({ chats, folders });
 }
 
 export async function POST(req: Request) {
-	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; flow?: unknown; graphContext?: unknown };
+	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; flow?: unknown; graphContext?: unknown; folder?: unknown };
+	// "New chat" inside a folder (browse-only): the folder is checked BEFORE
+	// the chat exists, so a stale or invented folder leaves no orphan session.
+	// Practice sessions are not filed (the folders group teaching chats).
+	const folder = body.kind === "practice" ? null : placementFromBody(body.folder);
+	if (folder) {
+		const { subjects } = stores.chatFolderStore.snapshot();
+		const subject = subjects.find((s) => s.id === folder.subjectId);
+		if (!subject || (folder.topicId !== undefined && !subject.topics.some((t) => t.id === folder.topicId))) {
+			return Response.json({ error: "No such folder", code: "folder_not_found" }, { status: 404 });
+		}
+	}
 	// EXPLAIN MY MISS (medical fork, Phase 7): flow "miss" starts an ordinary
 	// teaching session (kind stays teach, so extraction runs as normal) with
 	// a miss marker as message[0]. The title is FIXED here, whatever the
@@ -34,6 +51,7 @@ export async function POST(req: Request) {
 	// PER-SESSION MODELS (owner, 2026-09-28): the new session is stamped from the
 	// strong slot — see createStampedChat.
 	const chat = createStampedChat(miss ? title : titleFromPrompt(title || "Untitled session"), miss ? undefined : kind);
+	if (folder) stores.chatFolderStore.placeChat(chat.id, folder);
 	// The session's map context (owner, 2026-10-04): the picked
 	// propositions ride the CREATION — message[0] is a graph-context
 	// marker (a separate custom message BEFORE the learner's first user

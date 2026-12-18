@@ -20,6 +20,7 @@ export * from "./ports.ts";
 export * from "./chains.ts";
 export * from "./captures.ts";
 export * from "./chat-folders.ts";
+export * from "./lesson-quiz.ts";
 export * from "./quick-practice.ts";
 export * from "./render-settings.ts";
 

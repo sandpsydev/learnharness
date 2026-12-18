@@ -13,6 +13,7 @@ import { graphStore } from "../store/graph.ts";
 import { jobStore } from "../store/jobs.ts";
 import { libraryStore } from "../store/library.ts";
 import { placementStore } from "../store/placements.ts";
+import { quizResultStore } from "../store/quiz-results.ts";
 import { settingsStore } from "../store/settings.ts";
 import { verifyStore } from "../store/verify.ts";
 import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
@@ -29,6 +30,7 @@ export const stores = {
 	verifyStore,
 	captureStore,
 	placementStore,
+	quizResultStore,
 };
 
 export type Stores = typeof stores;

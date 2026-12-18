@@ -7,7 +7,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import { AnkiDialog } from "@/components/anki-dialog";
 import type { ChatDeleteMode } from "@/src/core";
-import { DumbbellIcon, EyeIcon, EyeOffIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { CircleHelpIcon, DumbbellIcon, EyeIcon, EyeOffIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import {
 	DoneTick,
 	FolderNameInput,
@@ -32,6 +32,7 @@ import { cn } from "@/lib/utils";
 import { fuzzyScore } from "@/src/core";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import type { ChatFolderTree, ChatListItem, ChatPlacement } from "@/src/core";
+import { formatLastQuiz, quizHref } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
 
@@ -304,10 +305,13 @@ export function SessionRow({
 	kbdSelected = false,
 	onContextMenu,
 	onToggleDone,
+	onQuiz,
 }: {
 	chat: ChatListItem;
 	active: boolean;
 	onOpen: () => void;
+	/** Open the lesson quiz for this chat (teaching lessons only). */
+	onQuiz?: () => void;
 	/** The done tick (browse folders, 2026-12-18): when given, the row
 	 *  carries a tick button; done rows are dimmed. Absent = the plain row. */
 	onToggleDone?: () => void;
@@ -329,6 +333,7 @@ export function SessionRow({
 				active && "bg-accent",
 				kbdSelected && !active && "bg-accent/60 ring-1 ring-border",
 				onToggleDone && "pr-9",
+				onQuiz && "pr-14",
 				chat.done && "opacity-50",
 			)}
 		>
@@ -341,6 +346,9 @@ export function SessionRow({
 				    round): mono = chrome, Source Sans = human words. */}
 				<span className="block truncate font-prose text-(length:--lh-prose-size)">{chat.title}</span>
 				<span className="block text-xs text-muted-foreground">{sessionMeta(chat)}</span>
+				{chat.lastQuiz && (
+					<span data-testid="last-quiz" className="block text-xs text-muted-foreground/70">{formatLastQuiz(chat.lastQuiz)}</span>
+				)}
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
 			    was left of the name; right-aligned keeps the titles flush with
@@ -354,6 +362,21 @@ export function SessionRow({
 	return (
 		<div className="group/row relative">
 			{row}
+			{onQuiz && (
+				<button
+					type="button"
+					data-testid="row-quiz"
+					aria-label="Quiz this lesson"
+					title="Quiz this lesson"
+					onClick={(e) => {
+						e.stopPropagation();
+						onQuiz();
+					}}
+					className="absolute right-9 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground/70 opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100"
+				>
+					<CircleHelpIcon className="size-4" />
+				</button>
+			)}
 			<DoneTick
 				done={chat.done === true}
 				onToggle={onToggleDone}
@@ -734,6 +757,7 @@ function SessionsSidebar() {
 				}}
 				onContextMenu={(e) => openContext(e, c)}
 				onToggleDone={() => void toggleDone(c)}
+				{...((c.kind ?? "teach") === "teach" ? { onQuiz: () => router.push(quizHref({ chat: c.id })) } : {})}
 			/>
 		);
 	const ctxChat = ctxChatId === null ? undefined : chats?.find((c) => c.id === ctxChatId);
@@ -954,6 +978,7 @@ function SessionsSidebar() {
 								collapsed={collapsed}
 								onToggleCollapsed={toggleCollapsed}
 								onNewChat={(placement) => router.push(newChatHref(placement))}
+								onQuiz={(scope) => router.push(quizHref(scope))}
 								manage={{ api: folderApi, onChanged: () => void refresh() }}
 							/>
 							{/* Practice sessions are not filed: they keep their own short list. */}
@@ -1064,6 +1089,20 @@ function SessionsSidebar() {
 						>
 							{ctxChat?.done ? "Mark not done" : "Mark done"}
 						</button>
+						{(ctxChat?.kind ?? "teach") === "teach" && (
+							<button
+								type="button"
+								data-testid="ctx-quiz"
+								onClick={() => {
+									const id = ctxChatId;
+									setCtxChatId(null);
+									if (id) router.push(quizHref({ chat: id }));
+								}}
+								className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+							>
+								Quiz this lesson
+							</button>
+						)}
 						{(ctxChat?.kind ?? "teach") === "teach" && (
 							<button
 								type="button"

@@ -11,13 +11,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { ClipboardXIcon, DumbbellIcon, EyeIcon, EyeOffIcon, PlusIcon } from "lucide-react";
+import { CircleHelpIcon, ClipboardXIcon, DumbbellIcon, EyeIcon, EyeOffIcon, PlusIcon } from "lucide-react";
 import { DoneTick, GroupedSessions, folderApi, newChatHref, useCollapsedFolders, useHideDone } from "@/components/chat-folders";
 import { CaptureBox, QueueContents, useCaptures } from "@/components/captures";
 import { LhMark } from "@/components/lh-mark";
 import { sessionMeta } from "@/components/sidebar";
 import { cn } from "@/lib/utils";
-import type { ChatFolderTree, ChatListItem, ChatPlacement } from "@/src/core";
+import { formatLastQuiz, quizHref, type ChatFolderTree, type ChatListItem, type ChatPlacement, type QuizScope } from "@/src/core";
 
 /** Sessions shown before "Show all". */
 export const RECENT_SESSIONS = 6;
@@ -32,6 +32,7 @@ export function recentFirst(chats: readonly ChatListItem[]): ChatListItem[] {
 }
 
 export function PhoneSessionRow({ chat, onToggleDone }: { chat: ChatListItem; onToggleDone?: () => void }) {
+	const teach = (chat.kind ?? "teach") === "teach";
 	return (
 		<li className="group/row relative">
 			<Link
@@ -47,11 +48,29 @@ export function PhoneSessionRow({ chat, onToggleDone }: { chat: ChatListItem; on
 				<span className="min-w-0 flex-1">
 					<span className="block truncate font-prose text-(length:--lh-prose-size)">{chat.title}</span>
 					<span className="block text-xs text-muted-foreground">{sessionMeta(chat)}</span>
+					{chat.lastQuiz && (
+						<span data-testid="last-quiz" className="block text-xs text-muted-foreground/70">{formatLastQuiz(chat.lastQuiz)}</span>
+					)}
 				</span>
+				{teach && (
+					// A sibling link, not inside the row link: a row tap opens the lesson, this opens its quiz.
+					<span aria-hidden="true" className="w-12 shrink-0" />
+				)}
 				{(chat.kind ?? "teach") === "practice" && (
 					<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label="Practice session" />
 				)}
 			</Link>
+			{teach && (
+				<Link
+					href={quizHref({ chat: chat.id })}
+					data-testid="row-quiz"
+					aria-label={`Quiz ${chat.title}`}
+					className="absolute right-11 top-1/2 flex h-9 -translate-y-1/2 items-center gap-1 rounded-md px-2 font-ui text-xs text-muted-foreground transition-colors hover:text-foreground"
+				>
+					<CircleHelpIcon aria-hidden="true" className="size-4" />
+					Quiz
+				</Link>
+			)}
 			{onToggleDone && (
 				<DoneTick done={chat.done === true} onToggle={onToggleDone} className="absolute right-2 top-1/2 size-9 -translate-y-1/2" />
 			)}
@@ -65,6 +84,7 @@ export function PhoneHomeView({
 	sessions,
 	folders,
 	onNewChat,
+	onQuiz,
 	onToggleDone,
 }: {
 	captures: ReturnType<typeof useCaptures>;
@@ -75,6 +95,8 @@ export function PhoneHomeView({
 	folders?: ChatFolderTree;
 	/** Start a new chat in a folder (null = unfiled). */
 	onNewChat?: (placement: ChatPlacement | null) => void;
+	/** Open the lesson quiz for a Subject or Topic folder. */
+	onQuiz?: (scope: QuizScope) => void;
 	onToggleDone?: (chat: ChatListItem) => void;
 }) {
 	const [showAll, setShowAll] = useState(false);
@@ -166,6 +188,7 @@ export function PhoneHomeView({
 							collapsed={collapsed}
 							onToggleCollapsed={toggleCollapsed}
 							onNewChat={(p) => onNewChat?.(p)}
+							{...(onQuiz ? { onQuiz } : {})}
 						/>
 					</section>
 				)}
@@ -216,6 +239,7 @@ export function PhoneHome({ initialConfigured }: { initialConfigured: boolean })
 			sessions={sessions}
 			folders={folders}
 			onNewChat={(placement) => router.push(newChatHref(placement))}
+			onQuiz={(scope) => router.push(quizHref(scope))}
 			onToggleDone={onToggleDone}
 		/>
 	);

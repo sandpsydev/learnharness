@@ -150,6 +150,7 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
 	stores.verifyStore.deleteForChat(chatId);
 	if (stores.chatStore.deleteChat(chatId)) {
 		stores.chatFolderStore.forgetChat(chatId); // its folder and done tick go with it
+		stores.quizResultStore.forgetChat(chatId); // and what its quizzes remembered
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
 		removeChatFigures(PATHS.figures, chatId); // the session's cached pictures go with it

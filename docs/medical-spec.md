@@ -129,7 +129,7 @@ Goal: harder and faster. Time goes where the learner's understanding is thin, an
 - **Pacing principle — every answer moves the edge:**
   - **Right and confident:** the next question goes up the ladder, harder and more real-world. Apply it to a new case; then a case with a twist (a comorbidity, a drug, a misleading clue); then a real ward decision (what you do now, what you watch for, when you call your senior). A right answer earns a harder question, not more of the same.
   - **Wrong or unsure:** step back, build in smaller steps, then climb again.
-  - Prediction questions only where discovering the next step is worth it, usually in To-build. Never for material the learner holds.
+  - A pre-test (formerly "prediction") opens the lesson's first To-build step, and a later step only when it starts a new area with several must-know points. Never for material the learner holds. It is a select-all-that-apply question whose correct options are the step's must-know points, so the learner sees what to focus on; its reveal lists every correct option with a one-line why (owner, 2026-12-18).
 - **"I know this — test me":** a button on the current step (and the same phrase in chat). It skips the explanation and asks one hard applied question; right moves on, wrong teaches the step.
 - **Plan view:** the map shows which nodes are Already yours, To build and Optional.
 
@@ -293,13 +293,13 @@ Wave A (parallel): `med-prompts`, `med-graph-tags`, `med-library`, `med-verify-a
 
 | Question type | Source | Run by |
 |---|---|---|
-| Management principles, clinical judgement, "approach to", first-line choice and why, nuanced comparisons | **UpToDate Expert AI** (main source for management) | extension, automatic by default; manual controls available |
+| A must-know management principle the teacher cannot state with confidence ("approach to", first-line choice and why) | **UpToDate Expert AI** | extension, automatic by default; manual controls available |
 | Exact guideline text, thresholds, dosing tables, recent changes, Thai guidelines | Web search (Tavily free tier; the app's search backend) over open guidelines (NICE, ESC, AHA/ACC, IDSA, KDIGO, GOLD, GINA, WHO, Thai societies) | agent, automatic |
 | Primary evidence, trial results, references cited in Expert AI answers | PubMed / Europe PMC official APIs | agent, automatic |
 
 ### UpToDate Expert AI loop (Phase 2 — Chrome extension)
 
-- **Queue built ahead:** at plan time the teacher writes the lesson's Expert AI questions up front: well-formed prompts with patient context, asking for the guideline basis. Questions that come up mid-session are appended.
+- **Queued sparingly (owner, 2026-12-18):** the teacher queues a question only when a must-know management principle truly needs checking, never for detail (regimens, doses, trial data) and never up front just because a lesson has management content; the app queues at most one per learner message. Prompts are well-formed with patient context and ask for the first-line approach and why, briefly.
 - **Non-blocking (owner decision):** teaching continues meanwhile. Management claims taught before their check are marked *provisional* and corrected automatically when the answer arrives.
 - **Ask:** automatic mode asks queued questions one at a time in an extension-managed background tab. Manual queue clicks and the shortcut still focus Expert AI and submit a fresh question.
 - **Return:** automatic mode returns the finished answer and its sources without a click. "Send to LearnHarness", "Send & ask next" and manual paste-back remain available.

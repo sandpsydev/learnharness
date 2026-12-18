@@ -21,7 +21,7 @@ export const EVIDENCE_LIMITS = {
 	/** Most `research` (web research) jobs the teacher may start per learner message. */
 	researchJobs: 2,
 	/** Most UpToDate Expert AI questions `verify_queue` may queue per learner message. */
-	expertAiQuestions: 2,
+	expertAiQuestions: 1,
 } as const;
 
 export interface EvidenceBudget {

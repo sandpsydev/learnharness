@@ -95,9 +95,9 @@ function spentResearch(n: number): AgentMessage[] {
 // ─── the limits ──────────────────────────────────────────────────────────────
 
 describe("the named limits", () => {
-	it("are the plain-English defaults: 2 research jobs and 2 Expert AI questions per learner message", () => {
+	it("are the plain-English defaults: 2 research jobs and 1 Expert AI question per learner message", () => {
 		assert.equal(EVIDENCE_LIMITS.researchJobs, 2);
-		assert.equal(EVIDENCE_LIMITS.expertAiQuestions, 2);
+		assert.equal(EVIDENCE_LIMITS.expertAiQuestions, 1);
 	});
 });
 
@@ -164,35 +164,35 @@ describe("Expert AI questions per learner message", () => {
 		const tools = verifyWith(store, evidenceBudgetFor([user("hi")]));
 		const out = await queue(tools, "v1", EVIDENCE_LIMITS.expertAiQuestions);
 		const d = out.details as { queued: unknown[]; notQueued?: unknown; limit?: unknown; reminder?: string };
-		assert.equal(d.queued.length, 2);
+		assert.equal(d.queued.length, 1);
 		assert.equal(d.notQueued, undefined);
 		assert.equal(d.limit, undefined);
 		assert.match(d.reminder ?? "", /provisional/);
 	});
 
-	it("the owner's overview request: 6 questions queue the first 2 and say plainly that 4 were not", async () => {
+	it("the owner's overview request: 6 questions queue the first 1 and say plainly that 5 were not", async () => {
 		const store = fakeVerifyStore();
 		const tools = verifyWith(store, evidenceBudgetFor([user("basic overview of breast cancer")]));
 		const out = await queue(tools, "v1", 6);
 		const d = out.details as { queued: Array<{ prompt: string }>; notQueued: string[]; limit: string };
-		assert.equal(d.queued.length, 2);
-		assert.deepEqual(store.prompts, [question(1).prompt, question(2).prompt], "the first questions, in order");
-		assert.equal(d.notQueued.length, 4);
-		assert.match(d.limit, /2 queued, 4 NOT queued/);
+		assert.equal(d.queued.length, 1);
+		assert.deepEqual(store.prompts, [question(1).prompt], "the first question, in order");
+		assert.equal(d.notQueued.length, 5);
+		assert.match(d.limit, /1 queued, 5 NOT queued/);
 		assert.match(d.limit, /Teach from what you already have/);
 	});
 
 	it("once the allowance is used, a later call queues nothing and returns the note", async () => {
 		const store = fakeVerifyStore();
 		const tools = verifyWith(store, evidenceBudgetFor([user("hi")]));
-		await queue(tools, "v1", 2);
+		await queue(tools, "v1", 1);
 		const out = await queue(tools, "v2", 3);
 		const d = out.details as { queued: unknown[]; notQueued: unknown[]; limit: string; reminder?: string };
 		assert.equal(d.queued.length, 0);
 		assert.equal(d.notQueued.length, 3);
 		assert.match(d.limit, /0 queued, 3 NOT queued/);
 		assert.equal(d.reminder, undefined, "no provisional reminder when nothing was queued");
-		assert.equal(store.prompts.length, 2, "nothing more reached the queue");
+		assert.equal(store.prompts.length, 1, "nothing more reached the queue");
 	});
 
 	it("listing the queue and a bounced question never use the allowance", async () => {
@@ -201,8 +201,8 @@ describe("Expert AI questions per learner message", () => {
 		await tools.verify_queue!.execute!("v0", {} as never);
 		const bounced = (await tools.verify_queue!.execute!("v1", { questions: [{ prompt: "Patient HN 4521987, sepsis — which antibiotic first-line?" }] } as never)) as ToolResult;
 		assert.equal(bounced.isError, true);
-		const out = await queue(tools, "v2", 2);
-		assert.equal((out.details as { queued: unknown[] }).queued.length, 2);
+		const out = await queue(tools, "v2", 1);
+		assert.equal((out.details as { queued: unknown[] }).queued.length, 1);
 	});
 
 	it("without a budget nothing is limited", async () => {
@@ -234,10 +234,10 @@ describe("the counter resets with the next learner message — and only then", (
 			callOf(id, "verify_queue", { questions: [] }),
 			resultOf(id, "verify_queue", { queued: Array.from({ length: n }, (_, i) => ({ id: `${id}${i}` })) }),
 		];
-		const spent = verifyWith(fakeVerifyStore(), evidenceBudgetFor([user("a"), ...queuedTurn("q1", 2), steer("x")]));
+		const spent = verifyWith(fakeVerifyStore(), evidenceBudgetFor([user("a"), ...queuedTurn("q1", 1), steer("x")]));
 		assert.equal(((await queue(spent, "v", 1)).details as { queued: unknown[] }).queued.length, 0);
-		const fresh = verifyWith(fakeVerifyStore(), evidenceBudgetFor([user("a"), ...queuedTurn("q1", 2), user("b"), ...queuedTurn("q2", 1)]));
-		assert.equal(((await queue(fresh, "v", 3)).details as { queued: unknown[] }).queued.length, 1, "one of the two was used since the last learner message");
+		const fresh = verifyWith(fakeVerifyStore(), evidenceBudgetFor([user("a"), ...queuedTurn("q1", 1), user("b")]));
+		assert.equal(((await queue(fresh, "v", 3)).details as { queued: unknown[] }).queued.length, 1, "the earlier one does not count after the next learner message");
 	});
 
 	it("a quiz answer is learner input and resets it", async () => {
@@ -280,12 +280,12 @@ describe("the teacher agent wires the budget from the saved transcript", () => {
 		return { byName, jobStore, verifyStore };
 	}
 
-	it("a fresh learner message: 5 research calls + 6 questions start 2 jobs and queue 2", async () => {
+	it("a fresh learner message: 5 research calls + 6 questions start 2 jobs and queue 1", async () => {
 		const { byName, jobStore, verifyStore } = teacherTools([user("basic overview of breast cancer")]);
 		for (const [i, topic] of OVERVIEW_TOPICS.entries()) await byName("research").execute(`r${i}`, { question: topic } as never);
 		await byName("verify_queue").execute("v1", { questions: Array.from({ length: 6 }, (_, i) => question(i + 1)) } as never);
 		assert.equal(jobStore.all.length, 2);
-		assert.equal(verifyStore.prompts.length, 2);
+		assert.equal(verifyStore.prompts.length, 1);
 	});
 
 	it("woken by a job result after the allowance was spent, it is still limited", async () => {

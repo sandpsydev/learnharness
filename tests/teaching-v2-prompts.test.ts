@@ -63,12 +63,26 @@ describe("teaching v2 prompt rules", () => {
 		assert.equal(teacher.includes("don't announce the choreography"), false);
 	});
 
-	it("a prediction stays one question per turn and never joins a set", () => {
-		assert.ok(teacher.includes("A prediction is one question in its own turn"));
+	it("a pre-test stays one question per turn and never joins a set", () => {
+		assert.ok(teacher.includes("A pre-test is one question in its own turn"));
+	});
+
+	it("the pre-test is multi-answer, covers the must-know points, and its note lists every correct option", () => {
+		for (const text of ["`multiSelect: true`", "MUST-KNOW points", "never good-to-know detail", "one line per correct option", "labelled \"Pre-test\"", "Open the lesson's first To-build step with a pre-test"]) {
+			assert.ok(teacher.includes(text), text);
+		}
+		assert.equal(/prediction/i.test(teacher.replace("28-predictions.md", "")), false, "the learner-facing word is retired from the teacher's prompt (the fragment's file name stays)");
+	});
+
+	it("Expert AI is for a must-know principle only, and treatment stops at the approach and why", () => {
+		for (const text of ["only when a **must-know** management principle truly needs checking", "Never for detail", "the app queues at most one per learner message", "no regimens or doses", "not regimens or doses", "only when the learner asks, and never test one", "Good-to-know is Optional deeper", "even when a probe question touched it"]) {
+			assert.ok(teacher.includes(text), text);
+		}
+		assert.equal(teacher.includes("up front, when you plan"), false, "no more writing the lesson's questions up front");
 	});
 
 	it("a first pass is bird's-eye first, complete, and hands specialist detail to Optional", () => {
-		for (const text of ["Overview first", "urgency", "Specialist detail is Optional deeper", "never a sample", "Must-know checklist", "The plan is your judgement"]) {
+		for (const text of ["Overview first", "urgency", "Good-to-know is Optional deeper", "never a sample", "Must-know checklist", "The plan is your judgement"]) {
 			assert.ok(teacher.includes(text), text);
 		}
 	});

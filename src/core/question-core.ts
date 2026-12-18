@@ -241,9 +241,8 @@ export function questionNeedsReveal(tool: string, rawInput: unknown, phase: stri
  *  quote-copy wobble — see the whitehead pins, tests/tool-heal.test.ts). */
 const predictCheckType = Type.Union([Type.Literal("predict"), Type.Literal("check")], {
 	description:
-		"REQUIRED — the question's role in the teaching cycle, as a bare word (no quotes): predict = posed BEFORE " +
-		"you teach the step (its own turn; the learner answers, then your teaching resolves it — arrives open, never " +
-		"collapsed); check = posed AFTER the step's teaching is complete (arrives collapsed behind the Check your " +
+		"REQUIRED — the question's role in the teaching cycle, as a bare word (no quotes): predict = the pre-test, posed " +
+		"BEFORE you teach the step (its own turn, multiSelect; arrives open, never collapsed); check = posed AFTER the step's teaching is complete (arrives collapsed behind the Check your " +
 		"understanding reveal). A predict is ONE question per turn; checks may form a set in one turn.",
 });
 

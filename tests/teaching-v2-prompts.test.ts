@@ -15,6 +15,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-teaching-v2-"));
 process.env.LH_DATA_DIR = tmp;
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const { composeInstructions } = await import("../src/agent/teacher-agent.ts");
+const { SCRIPT_SECTIONS } = await import("../src/core/contracts/review.ts");
 
 const teacher = composeInstructions("teacher");
 
@@ -50,7 +51,7 @@ describe("teaching v2 prompt rules", () => {
 		for (const agent of ["prober", "practice"] as const) assert.equal(composeInstructions(agent).includes("Who you are teaching"), false, agent);
 	});
 
-	it("each step opens with a plain summary sentence, look-alikes share one table, the teacher keeps going after the last answer, sections close with a short summary (2026-11-18)", () => {
+	it("each step opens with a plain summary sentence, look-alikes share one table, the teacher keeps going after the last answer (2026-11-18)", () => {
 		for (const text of [
 			"Say where the lesson is",
 			"never an abstract framing",
@@ -58,9 +59,40 @@ describe("teaching v2 prompt rules", () => {
 			"Look-alikes and sibling conditions, tests or drugs go in one table",
 			"Keep going after the last answer",
 			"carry straight on into the next step in the same turn",
-			"2-4 line plain summary",
 		]) assert.ok(teacher.includes(text), text);
 		assert.equal(teacher.includes("don't announce the choreography"), false);
+	});
+
+	it("retention (2026-12-19): each step ends with a Remember list the recap can lift, one check looks back, differentials are checked as differentials, hooks stay sparing", () => {
+		for (const text of [
+			"End the step with what to remember",
+			"a short **Remember** list",
+			"the one to three points of this step worth carrying out of the lesson, never more, and nothing new",
+			"cue first and answer second",
+			"each line opens with the illness-script heading it files under, in bold (Definition, Who gets it, Pathophysiology, Presentation, Differentials, Investigations, Management, Complications:",
+			"the session recap is written from them",
+			"They are the step's only closing device: no summary, takeaway box or `> [!IMPORTANT]` callout says them a second time",
+			"the step is no longer for having them",
+			"**One question looks back.**",
+			"in place of one of the others and never an extra",
+			"asked from its cue with nothing in this step's prose restating it",
+			"It takes the slot of a medium or hard question, so the set is the size it would have been without it, and it carries this set's `nodeId`",
+			"**Differentials are checked as differentials.**",
+			"a case whose answer is the look-alike and not the condition being taught",
+			"what it is confused with and what tells them apart",
+			"**Memory hooks, sparingly:** no first-letter acronyms",
+			"At most one a step",
+		]) assert.ok(teacher.includes(text), text);
+		// the per-step Remember list replaces the per-section summary; the look-back replaces periodic integration
+		assert.equal(teacher.includes("2-4 line plain summary"), false);
+		assert.equal(teacher.includes("Periodic integration"), false);
+		assert.equal(teacher.includes("Reserve memory hooks for discriminating look-alikes"), false);
+		// the illness-script headings named to the teacher are the note's own section titles
+		for (const title of ["Definition", "Who gets it", "Pathophysiology", "Presentation", "Differentials", "Investigations", "Management"]) {
+			assert.ok(SCRIPT_SECTIONS.some((sec) => sec.title === title), title);
+		}
+		// no past-paper or earlier-lesson recall in a lesson, and no quota in the wording
+		assert.equal(/past[- ]paper/i.test(teacher), false);
 	});
 
 	it("a pre-test stays one question per turn and never joins a set", () => {
@@ -87,10 +119,26 @@ describe("teaching v2 prompt rules", () => {
 			"An \"approach to <symptom or sign>\" topic is built around the symptom, not a disease list",
 			"what it is and why it happens, the causes to think of (by age group where that matters), the history and examination features that separate them, the red flags, the first work-up",
 			"tell it from its look-alikes by symptom and sign",
-			"A symptom-first question is one line, with no patient story, from a symptom or finding (\"Nocturnal cough in a child: which causes fit?\"): the likely causes, the feature that separates two, the red flag, what to ask or examine next",
-			"about half of an approach-to-symptom topic's questions symptom-first, about a third in a disease lesson: in a check set the easy question and one medium one start from the symptom or finding, and the vignette comes last. The question count is unchanged",
+			"**An approach-to-symptom topic is planned from the symptom.**",
+			"Those parts are its To-build items and its map nodes, whatever the probe's strands were called, and the Coverage lines and the checklist below go by part, not by condition",
+			"No cause gets a node or a step to itself",
+			"A symptom-first question has no patient in it: no age-and-story sentence",
+			"only the symptom or one finding, with an age band at most, in one or two lines (\"Nocturnal cough in a child: which causes fit?\"",
+			"On an approach-to-symptom topic every question of a set but the last is written this way",
+			"only the last question may be a patient case",
+			"In a disease lesson the easy question and one other are symptom-first, and the patient cases come last. The question count is unchanged",
 			"On a symptom topic its stem is the symptom or finding itself",
 		]) assert.ok(teacher.includes(text), text);
+		assert.equal(teacher.includes("about half of an approach-to-symptom topic's questions"), false, "the share that reached 15% is replaced by a default stem");
+		const prober = composeInstructions("prober");
+		for (const text of [
+			"# An approach-to-symptom topic is measured from the symptom",
+			"**The strands (§3) are the parts of the approach, and only those:**",
+			"Never one strand per disease",
+			"**Every question (§4) starts from the symptom:** one or two lines from the symptom or a finding, with no patient story",
+			"Never a case built to be one disease",
+			"**`probe_done` names its strands after the parts.**",
+		]) assert.ok(prober.includes(text), text);
 	});
 
 	it("a first pass is bird's-eye first, complete, and hands specialist detail to Optional", () => {

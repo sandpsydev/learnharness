@@ -150,7 +150,7 @@ export function questionBlock(details: QuestionAnswerData | undefined, tool: str
 			: tool === "explain" || tool === "recall" || details.kind === "explain"
 				? "RECALL CHECK (the learner explains in their own words)"
 				: predict
-					? "PREDICTION QUESTION (asked before the teaching, so a wrong answer is expected)"
+					? "PRE-TEST QUESTION (asked before the teaching, so a wrong answer is expected)"
 					: "CHECK QUESTION";
 	lines.push(`${kind}: ${details.questionText.trim()}`);
 	if (details.options && details.options.length > 0) lines.push(`Options: ${details.options.map((o) => `${o.index}. ${o.label}`).join(" | ")}`);

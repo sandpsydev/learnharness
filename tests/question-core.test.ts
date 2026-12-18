@@ -778,6 +778,51 @@ describe("the quiz role field (predict | check)", () => {
 		assert.equal(questionNeedsReveal("explain", { type: "check" }, "probe"), false);
 	});
 
+	it("a pre-test (type predict) can have several correct answers: multiSelect, exact-set grading", () => {
+		const preTest = {
+			question: "Which are the main things to know before the lesson?",
+			options: [
+				{ label: "Replace the fluid lost", value: "fluid" },
+				{ label: "Always give antibiotics", value: "abx" },
+				{ label: "Look for the cause", value: "cause" },
+			],
+			multiSelect: true,
+			correctAnswer: ["fluid", "cause"],
+			explanation: "- Fluid: it is lost.\n- Cause: it decides the rest.",
+			type: "predict",
+			nodeId: "planet-order",
+		};
+		assert.equal(boundaryOk(quizInputSchema, preTest, quizInputProblems(preTest)), true, "two correct answers pass when multiSelect is on");
+		const single = { ...preTest, multiSelect: undefined };
+		assert.equal(boundaryOk(quizInputSchema, single, quizInputProblems(single)), false, "two correct answers without multiSelect are refused");
+		assert.match(quizInputProblems(single).join(" "), /multiSelect/);
+		const options = normalizeOptions(preTest.options);
+		const qd: QuestionData = {
+			id: "pt",
+			kind: "quiz",
+			questionType: "predict",
+			question: preTest.question,
+			mode: "multi-select",
+			options,
+			correctIndices: resolveCorrect(preTest.correctAnswer, options).indices,
+			explanation: preTest.explanation,
+			createdAt: new Date().toISOString(),
+		};
+		assert.deepEqual(qd.correctIndices, [1, 3]);
+		assert.equal(buildAnswer(qd, { values: ["fluid"] }).correct, false, "one of two is not correct");
+		assert.equal(buildAnswer(qd, { values: ["fluid", "abx"] }).correct, false, "a wrong extra is not correct");
+		const full = buildAnswer(qd, { values: ["cause", "fluid"] });
+		assert.equal(full.correct, true, "the exact set is correct, in any order");
+		assert.equal(full.questionType, "predict");
+		assert.equal(questionNeedsReveal("quiz", { type: "predict", multiSelect: true }, "teach"), false, "a multi-answer pre-test still arrives open");
+	});
+
+	it("the role field's description names the pre-test, never a prediction", () => {
+		const description = (quizInputSchema as unknown as { properties: { type: { description: string } } }).properties.type.description;
+		assert.match(description, /pre-test/);
+		assert.doesNotMatch(description, /prediction/i);
+	});
+
 	function quizQd(): QuestionData {
 		const options = normalizeOptions(valid.options);
 		return {

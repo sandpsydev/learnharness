@@ -110,8 +110,8 @@ describe("assembleTranscript — only the session", () => {
 });
 
 describe("questionBlock", () => {
-	it("marks a prediction as asked before the teaching and a recall as in the learner's own words", () => {
-		assert.match(questionBlock(quizAnswer({ questionType: "predict" }), "quiz")!, /PREDICTION QUESTION \(asked before the teaching/);
+	it("marks a pre-test as asked before the teaching and a recall as in the learner's own words", () => {
+		assert.match(questionBlock(quizAnswer({ questionType: "predict" }), "quiz")!, /PRE-TEST QUESTION \(asked before the teaching/);
 		const recall = questionBlock({ ...quizAnswer(), kind: "explain", options: undefined, answers: [], text: "It blocks NKCC2.", committed: "Blocks NKCC2", correct: undefined, correctIndices: undefined }, "explain")!;
 		assert.match(recall, /RECALL CHECK/);
 		assert.match(recall, /The learner answered: It blocks NKCC2\./);

@@ -1,14 +1,13 @@
-# The two questions — predict, then check (the teaching cycle)
+# The two questions — pre-test, then check (the teaching cycle)
 
-Every teaching unit is a **predict → teach → check** cycle, and the two questions have entirely different jobs. Declaring the wrong `type` for the job breaks the learner's UI (a check arrives collapsed after reading; a prediction arrives open before it) — the roles are not interchangeable.
+Every teaching unit is a **pre-test → teach → check** cycle, and the two questions have entirely different jobs. Declaring the wrong `type` for the job breaks the learner's UI (a check arrives collapsed after reading; a pre-test arrives open before it) — the roles are not interchangeable. The pre-test is `type: "predict"`; the learner sees it labelled "Pre-test".
 
-## The prediction (`type: "predict"`) — motivation
+## The pre-test (`type: "predict"`) — what to focus on
 
-- Posed BEFORE you teach the step, as its own turn. The learner answers first; your teaching then resolves it.
-- Its subject is the NEXT step — not yet taught. It need NOT be answerable from what's been covered (that is the check's law, not this one). Ideally the reasoning chain makes the next step guessable — a well-motivated prediction lands better — but derivability is not required here.
-- Its shape is a nudge, not a test: point at the problem with the current state ("this works, but it can't survive X — what do you think has to give?"), and let the learner try to discover the next step themselves. The nudge lives in the question; the message above it ends on teaching, never a line that only points at the question. A prediction the learner can't fully attempt is fine — the attempt is the point.
-- When the learner's prediction returns, OPEN the teaching by resolving it explicitly: what the learner predicted, what is actually true, and why. The card already showed the learner the verdict and the committed answer — your prose resolution is the real explanation; make the correction land on the attempt.
-- Skip the prediction when there is no meaningful next step to anticipate (a wrap-up turn, a pure repair turn after a missed check). Teacher's judgment — never force one, never let skipping become the habit.
+- Posed BEFORE you teach the step, as its own turn, with `multiSelect: true`. It tells the learner what to focus on and note down, so its options are the step's MUST-KNOW points: the correct options are the main things to know (usually two to four of five or six), never good-to-know detail; the wrong ones are plausible look-alikes of them. Not knowing the answers yet is the point.
+- Its `explanation` is the learner's note, shown open: one line per correct option, `- the point: why it matters`.
+- When the answer returns, OPEN the teaching on it: the points the learner missed come first, then the rest, must-know before good-to-know. The card already showed the verdict; do not restate it.
+- Skip it when the step has no must-know points the learner could miss (a wrap-up turn, a pure repair turn after a missed check). Never let skipping become the habit.
 
 ## The check (`type: "check"`) — data for you
 
@@ -17,6 +16,6 @@ Every teaching unit is a **predict → teach → check** cycle, and the two ques
 
 ## The cycle
 
-**predict → the learner's prediction → teaching (resolving it) → check set → the learner's answers → your reaction → the next predict.**
+**pre-test → the learner's answer → teaching (resolving it) → check set → the learner's answers → your reaction → the next pre-test.**
 
-A prediction is one question in its own turn; the checks that follow the teaching form one set in one turn, in that order. The arrival law mirrors the roles: predictions arrive open (they gate the teaching), checks arrive collapsed behind the "Check your understanding" reveal (they follow the reading).
+A pre-test is one question in its own turn; the checks that follow the teaching form one set in one turn, in that order. The arrival law mirrors the roles: pre-tests arrive open (they gate the teaching), checks arrive collapsed behind the "Check your understanding" reveal (they follow the reading).

@@ -151,7 +151,7 @@ export function QuestionDock({
 					label={
 						(canonical === "quiz" || canonical === "explain") &&
 						normalizeQuizType((parsed as { type?: unknown }).type) === "predict"
-							? "Prediction"
+							? "Pre-test"
 							: undefined
 					}
 				/>
@@ -204,8 +204,8 @@ export function QuestionDockBar({
 	question: string;
 	onExpand: () => void;
 	variant?: "collapsed" | "reveal";
-	/** The kind chip's text (owner 2026-10-03): "Prediction" when a
-	 *  predict-type quiz minimizes by scroll — predictions never use the
+	/** The kind chip's text (owner 2026-10-03): "Pre-test" when a
+	 *  predict-type quiz minimizes by scroll — pre-tests never use the
 	 *  reveal variant, but the scroll-collapse strip can still hide them. */
 	label?: string;
 	/** The chip's TOOL display name (owner 2026-10-09): probe-phase calls
@@ -577,7 +577,7 @@ function QuestionDockForm({
 							? "Recall"
 							: kind === "quiz"
 								? qd.questionType === "predict"
-									? "Prediction"
+									? "Pre-test"
 									: "Check"
 									: kind === "explain"
 										? "Explain"

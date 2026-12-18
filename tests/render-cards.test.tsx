@@ -52,6 +52,34 @@ function quizQD(): QuestionData {
 	};
 }
 
+/** A multi-answer pre-test: options 1 and 3 are the must-know points. */
+const preTestInput = {
+	question: "Before this lesson, which of these are the main things to know about a child with dehydration?",
+	options: [
+		{ label: "Fluid replacement is the first priority", value: "fluid" },
+		{ label: "Antibiotics are always needed", value: "abx" },
+		{ label: "The cause decides what else is needed", value: "cause" },
+	],
+	multiSelect: true,
+	correctAnswer: ["fluid", "cause"],
+	explanation: "- Fluid replacement first: Replace the fluid lost before anything else.\n- The cause decides the rest: Look for the cause so you treat it too.",
+};
+
+function preTestQD(): QuestionData {
+	const options = normalizeOptions(preTestInput.options);
+	return {
+		id: "pt1",
+		kind: "quiz",
+		questionType: "predict",
+		question: preTestInput.question,
+		mode: "multi-select",
+		options,
+		correctIndices: resolveCorrect(preTestInput.correctAnswer, options).indices,
+		explanation: preTestInput.explanation,
+		createdAt: new Date().toISOString(),
+	};
+}
+
 function askQD(): QuestionData {
 	const options = normalizeOptions([{ label: "Very" }, { label: "Somewhat" }]);
 	return {
@@ -631,12 +659,13 @@ describe("probe-phase naming: Probe/Recall labels", () => {
 });
 
 // ─── the two roles in the UI (predict vs check, owner 2026-10-03) ─────────
-// Predictions arrive OPEN before the teaching; checks arrive collapsed after
-// it. The answered card tells them apart (eyebrow) and tucks a prediction's
-// explanation (the teaching that follows IS the explanation) while a check's
-// stays inline.
+// Pre-tests (type "predict") arrive OPEN before the teaching; checks arrive
+// collapsed after it. The answered card tells them apart (eyebrow). A
+// pre-test is select-all-that-apply and its reveal is the learner's note of
+// what to focus on, so its explanation opens by default; a check's stays
+// tucked behind the Why toggle.
 describe("predict vs check rendering", () => {
-	it("a predict quiz renders the 'Prediction' eyebrow in the dock", () => {
+	it("a predict quiz renders the 'Pre-test' eyebrow in the dock, never 'Prediction'", () => {
 		const html = renderToStaticMarkup(
 			<QuestionDock
 				{...{
@@ -649,7 +678,26 @@ describe("predict vs check rendering", () => {
 				onSubmit={() => {}}
 			/>,
 		);
-		assert.ok(html.includes("Prediction"), `eyebrow missing: ${html.slice(0, 200)}`);
+		assert.ok(html.includes("Pre-test"), `eyebrow missing: ${html.slice(0, 200)}`);
+		assert.ok(!html.includes("Prediction"), "the old label is gone");
+	});
+
+	it("a multi-answer pre-test says 'select all that apply' in the dock", () => {
+		const html = renderToStaticMarkup(
+			<QuestionDock
+				{...{
+					toolName: "quiz" as const,
+					toolCallId: "call-p2",
+					input: { ...preTestInput, type: "predict", nodeId: "planet-order" },
+				}}
+				expanded={true}
+				onExpand={() => {}}
+				onSubmit={() => {}}
+			/>,
+		);
+		assert.ok(html.includes("Pre-test"), "the label");
+		assert.ok(html.includes("select all that apply"), "the multi-answer cue");
+		assert.ok(html.includes('role="checkbox"'), "options are checkboxes, not radios");
 	});
 
 	it("a check quiz reads the 'Check' eyebrow — the type name IS the label (owner, 2026-10-09)", () => {
@@ -669,20 +717,37 @@ describe("predict vs check rendering", () => {
 		assert.ok(!html.includes(">Quiz<"), "the generic label is retired");
 	});
 
-	it("a prediction answer SHOWS the verdict but TUCKS the explanation behind a toggle", () => {
+	it("a pre-test answer SHOWS the verdict and OPENS the explanation (the learner's note)", () => {
 		const qd: QuestionData = { ...quizQD(), questionType: "predict" };
 		const answer = buildAnswer(qd, { values: ["Venus"] }); // wrong on purpose
 		const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
-		assert.ok(html.includes("Prediction"), "the eyebrow distinguishes the card");
-		assert.ok(/incorrect|wrong|&times;|✗/i.test(html), "the verdict still shows (owner: predictions are graded)");
-		assert.ok(!html.includes("Why:"), "the explanation is not center stage");
-		assert.ok(html.includes("tucked-explanation"), "it sits behind the toggle");
+		assert.ok(html.includes("Pre-test"), "the eyebrow distinguishes the card");
+		assert.ok(!html.includes("Prediction"), "the old label is gone");
+		assert.ok(/incorrect|wrong|&times;|✗/i.test(html), "the verdict still shows (pre-tests are graded)");
+		assert.ok(html.includes("Why:"), "the explanation is open without a tap");
+		assert.ok(html.includes("Hide why"), "and can be tucked away");
 	});
 
-	it("a check answer tucks the explanation like every question (owner, 2026-10-07)", () => {
+	it("a multi-answer pre-test reveal lists EVERY correct option, picked or not, with the one-line whys", () => {
+		const qd = preTestQD();
+		assert.equal(qd.mode, "multi-select");
+		assert.deepEqual(qd.correctIndices, [1, 3]);
+		const answer = buildAnswer(qd, { values: ["fluid"] }); // one of two: not an exact match
+		assert.equal(answer.correct, false, "a partial selection is not correct");
+		const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
+		assert.ok(html.includes("Pre-test"));
+		assert.equal((html.match(/data-mark="check"/g) ?? []).length, 2, "both correct options carry a check, including the one the learner missed");
+		assert.equal((html.match(/data-mark="x"/g) ?? []).length, 0, "nothing wrong was picked");
+		assert.ok(html.includes("Replace the fluid lost"), "the first one-line why shows");
+		assert.ok(html.includes("Look for the cause"), "the second one-line why shows");
+		const all = buildAnswer(qd, { values: ["fluid", "cause"] });
+		assert.equal(all.correct, true, "the exact set is correct");
+	});
+
+	it("a check answer tucks the explanation behind the toggle (owner, 2026-10-07)", () => {
 		const answer = buildAnswer(quizQD(), { values: ["Venus"] });
 		const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
-		assert.ok(html.includes("tucked-explanation"), "the prediction tuck is now universal");
+		assert.ok(html.includes("tucked-explanation"), "a check's explanation sits behind the toggle");
 		assert.ok(!html.includes("Why:"), "no inline explanation — behind the toggle");
 	});
 

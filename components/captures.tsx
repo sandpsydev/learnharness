@@ -2,14 +2,14 @@
 
 /**
  * The capture inbox's client side (Phase 8 Pocket mode): the shared hook, the
- * rows, the Mac home's "Tonight's questions" panel and the capture box the
+ * rows, the Mac home's "Study queue" panel and the capture box the
  * phone page uses. Text only, by design — there is no attach control anywhere
  * here (owner decision, patient privacy).
  */
 
 import type { CaptureItem } from "@/src/core";
 import { MAX_CAPTURE_CHARS } from "@/src/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, PlayIcon, Trash2Icon } from "lucide-react";
 import { OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "@/components/opening-prompt";
@@ -148,9 +148,82 @@ export function CaptureRow({ capture, actions }: { capture: CaptureItem; actions
 	);
 }
 
-/** The Mac home's "Tonight's questions": the open captures, docked above the
- *  new-session box. Renders nothing while there are none. */
-export function TonightsQuestions() {
+/** Open captures split into the loose ones (captured questions, newest first,
+ *  exactly as before) and one group per named topic list. Group items keep the
+ *  order they were sent in; groups are sorted by name. */
+export function splitQueue(captures: readonly CaptureItem[]) {
+	const loose = captures.filter((c) => !c.list);
+	const byList = new Map<string, CaptureItem[]>();
+	for (const c of captures) {
+		if (c.list) byList.set(c.list, [...(byList.get(c.list) ?? []), c]);
+	}
+	const groups = [...byList.entries()]
+		.map(([name, items]) => ({
+			name,
+			items: [...items].sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || a.createdAt.localeCompare(b.createdAt)),
+		}))
+		.sort((a, b) => a.name.localeCompare(b.name));
+	return { loose, groups };
+}
+
+/** One topic list as a collapsible group: its name and open count, closed until
+ *  tapped so a long list never buries the captured questions. An item's
+ *  optional section shows as a small heading each time it changes. */
+export function QueueGroup({ name, items, actions }: { name: string; items: readonly CaptureItem[]; actions: CaptureActions }) {
+	const [open, setOpen] = useState(false);
+	const ref = useRef<HTMLElement>(null);
+	// Opening a group inside the docked panel would otherwise leave its items
+	// below the panel's scroll edge; bring the header to the top of the view.
+	useEffect(() => {
+		if (open) ref.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+	}, [open]);
+	return (
+		<section ref={ref} data-testid="queue-group" aria-label={name} className="rounded-lg border border-border bg-card/40 p-1">
+			<button
+				type="button"
+				onClick={() => setOpen((v) => !v)}
+				aria-expanded={open}
+				data-testid="queue-group-toggle"
+				className="flex min-h-11 w-full items-center justify-between gap-2 px-2 py-1 text-left font-ui text-xs uppercase tracking-wider text-muted-foreground"
+			>
+				<span className="min-w-0 break-words">{name} · {items.length}</span>
+				{open ? <ChevronDownIcon aria-hidden="true" className="size-4 shrink-0" /> : <ChevronUpIcon aria-hidden="true" className="size-4 shrink-0" />}
+			</button>
+			{open && (
+				<ul className="mt-1 flex flex-col gap-2 p-1">
+					{items.map((c, i) => (
+						<Fragment key={c.id}>
+							{c.section && c.section !== items[i - 1]?.section && (
+								<li data-testid="queue-section" className="px-1 pt-1 font-ui text-[0.7rem] uppercase tracking-wider text-muted-foreground">{c.section}</li>
+							)}
+							<CaptureRow capture={c} actions={actions} />
+						</Fragment>
+					))}
+				</ul>
+			)}
+		</section>
+	);
+}
+
+/** The queue's contents: captured questions as plain rows, then each topic
+ *  list as its own group. Shared by the Mac home and the phone pages. */
+export function QueueContents({ captures, actions, className }: { captures: readonly CaptureItem[]; actions: CaptureActions; className?: string }) {
+	const { loose, groups } = splitQueue(captures);
+	return (
+		<div className={className ?? "flex flex-col gap-2"}>
+			{loose.length > 0 && (
+				<ul className="flex flex-col gap-2">
+					{loose.map((c) => <CaptureRow key={c.id} capture={c} actions={actions} />)}
+				</ul>
+			)}
+			{groups.map((g) => <QueueGroup key={g.name} name={g.name} items={g.items} actions={actions} />)}
+		</div>
+	);
+}
+
+/** The Mac home's "Study queue": the open captures and topic lists, docked above
+ *  the new-session box. Renders nothing while there are none. */
+export function StudyQueue() {
 	const state = useCaptures();
 	const [open, setOpen] = useState(true);
 	if (state.captures.length === 0) return null;
@@ -162,14 +235,10 @@ export function TonightsQuestions() {
 				aria-expanded={open}
 				className="flex w-full items-center justify-between px-1.5 py-1 font-ui text-xs uppercase tracking-wider text-muted-foreground"
 			>
-				<span>Tonight&apos;s questions · {state.captures.length}</span>
+				<span>Study queue · {state.captures.length}</span>
 				{open ? <ChevronDownIcon aria-hidden="true" className="size-4" /> : <ChevronUpIcon aria-hidden="true" className="size-4" />}
 			</button>
-			{open && (
-				<ul className="mt-1 flex max-h-64 flex-col gap-2 overflow-y-auto">
-					{state.captures.map((c) => <CaptureRow key={c.id} capture={c} actions={state} />)}
-				</ul>
-			)}
+			{open && <QueueContents captures={state.captures} actions={state} className="mt-1 flex max-h-[max(16rem,40vh)] flex-col gap-2 overflow-y-auto" />}
 			{state.error && <p role="alert" className="px-1.5 pt-1 text-sm text-destructive">{state.error}</p>}
 		</section>
 	);
@@ -210,7 +279,7 @@ export function CaptureBox({ state, autoFocus = true }: { state: ReturnType<type
 				maxLength={MAX_CAPTURE_CHARS}
 				rows={4}
 				autoFocus={autoFocus}
-				placeholder="A question or topic to look at tonight…"
+				placeholder="A question or topic to look at later…"
 				aria-label="Capture a question or topic"
 				className="w-full resize-none rounded-xl border bg-card p-3 text-base leading-snug outline-none placeholder:text-muted-foreground focus:border-muted-foreground/50"
 			/>
@@ -221,7 +290,7 @@ export function CaptureBox({ state, autoFocus = true }: { state: ReturnType<type
 					disabled={!trimmed || saving}
 					className="min-h-11 flex-1 rounded-lg bg-primary px-4 font-ui text-sm text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
 				>
-					Save for tonight
+					Save to queue
 				</button>
 				<button
 					type="button"

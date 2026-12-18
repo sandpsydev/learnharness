@@ -205,6 +205,10 @@ export interface VerifyStore {
 export interface CaptureStore {
 	/** Save a new open capture (text already validated by parseCaptureBody). */
 	add(text: string): CaptureItem;
+	/** Save many open items under one list name in a single write, keeping their
+	 *  order. An item whose text is already in that list (open or done) is
+	 *  skipped, so sending the same list twice adds nothing new. */
+	addMany(list: string, entries: readonly { text: string; section?: string }[]): { added: CaptureItem[]; skipped: number };
 	get(id: string): CaptureItem | null;
 	/** Newest first. Absent status = every capture. */
 	list(status?: CaptureStatus): CaptureItem[];

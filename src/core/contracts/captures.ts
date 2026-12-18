@@ -16,7 +16,21 @@ export interface CaptureItem {
 	updatedAt: string;
 	/** The teaching session started from this capture, once there is one. */
 	chatId?: string;
+	/** Set on items added as part of a named topic list (the bulk route). The
+	 *  home page shows them as one collapsible group under this name; a plain
+	 *  capture has no list. */
+	list?: string;
+	/** Optional short heading inside the list (for example one of its parts). */
+	section?: string;
+	/** Order inside the list, as sent (0 first). */
+	position?: number;
 }
 
 /** Longest capture the store accepts (characters). A question or topic, not an essay. */
 export const MAX_CAPTURE_CHARS = 2000;
+
+/** Longest list name or section label the bulk route accepts (characters). */
+export const MAX_LIST_LABEL_CHARS = 80;
+
+/** Most items one bulk request may carry. */
+export const MAX_BULK_ITEMS = 300;

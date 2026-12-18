@@ -14,8 +14,9 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-captures-"));
 process.env.LH_DATA_DIR = dataDir;
 
 const { stores } = await import("../src/server/index.ts");
-const { parseCaptureBody } = await import("../src/core/index.ts");
+const { parseCaptureBody, parseBulkCaptureBody } = await import("../src/core/index.ts");
 const listRoute = await import("../app/api/captures/route.ts");
+const bulkRoute = await import("../app/api/captures/bulk/route.ts");
 const idRoute = await import("../app/api/captures/[id]/route.ts");
 const startRoute = await import("../app/api/captures/[id]/start/route.ts");
 
@@ -115,3 +116,78 @@ describe("capture inbox", () => {
 		assert.equal(parseCaptureBody(null).ok, false);
 	});
 });
+
+describe("topic lists (bulk add)", () => {
+	const bulkPost = (body: unknown) =>
+		bulkRoute.POST(new Request("http://localhost/api/captures/bulk", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		}));
+	const items = [
+		{ text: "Synthetic topic A", section: "Part one" },
+		{ text: "Synthetic topic B", section: "Part one" },
+		"Synthetic topic C",
+	];
+
+	it("adds a named list in order, with optional sections", async () => {
+		const res = await bulkPost({ list: " Synthetic list ", items });
+		assert.equal(res.status, 201);
+		const body = await res.json();
+		assert.equal(body.list, "Synthetic list");
+		assert.equal(body.added, 3);
+		assert.equal(body.skipped, 0);
+		assert.deepEqual(body.captures.map((c: { text: string; position: number }) => [c.text, c.position]), [
+			["Synthetic topic A", 0], ["Synthetic topic B", 1], ["Synthetic topic C", 2],
+		]);
+		assert.equal(body.captures[0].section, "Part one");
+		assert.equal(body.captures[2].section, undefined);
+		assert.ok(body.captures.every((c: { list: string; status: string }) => c.list === "Synthetic list" && c.status === "open"));
+	});
+
+	it("skips text already in the list when sent again, and appends new text after it", async () => {
+		const again = await (await bulkPost({ list: "Synthetic list", items: [...items, "Synthetic topic D"] })).json();
+		assert.equal(again.added, 1);
+		assert.equal(again.skipped, 3);
+		assert.equal(again.captures[0].position, 3);
+	});
+
+	it("items from a list start, finish and delete like captured questions", async () => {
+		const { captures } = await (await bulkPost({ list: "Another synthetic list", items: ["One", "Two", "Three"] })).json();
+		const started = await (await startRoute.POST(new Request("http://localhost"), params(captures[0].id))).json();
+		assert.equal(started.text, "One");
+		assert.equal(stores.captureStore.get(captures[0].id)!.status, "done");
+		const patched = await idRoute.PATCH(
+			new Request("http://localhost", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "done" }) }),
+			params(captures[1].id),
+		);
+		assert.equal(patched.status, 200);
+		assert.equal((await idRoute.DELETE(new Request("http://localhost"), params(captures[2].id))).status, 200);
+		const open = stores.captureStore.list("open").filter((c) => c.list === "Another synthetic list");
+		assert.equal(open.length, 0);
+	});
+
+	it("refuses bad bodies and stores nothing", async () => {
+		const before = stores.captureStore.list().length;
+		for (const body of [
+			null, [], { items: ["x"] }, { list: "  ", items: ["x"] }, { list: "L" }, { list: "L", items: [] },
+			{ list: "L", items: [""] }, { list: "L", items: [{ text: "x", image: "data:image/png;base64,AA" }] },
+			{ list: "L", items: [{ text: "x", section: 5 }] }, { list: "L", items: [7] },
+			{ list: "L", items: ["x"], attachments: [] }, { list: "x".repeat(81), items: ["x"] },
+			{ list: "L", items: Array.from({ length: 301 }, (_, i) => `t${i}`) },
+		]) {
+			assert.equal((await bulkPost(body)).status, 400, JSON.stringify(body)?.slice(0, 60));
+		}
+		const form = new FormData();
+		form.append("list", "L");
+		assert.equal((await bulkRoute.POST(new Request("http://localhost/api/captures/bulk", { method: "POST", body: form }))).status, 415);
+		assert.equal(stores.captureStore.list().length, before);
+	});
+
+	it("parseBulkCaptureBody accepts plain strings and objects", () => {
+		assert.deepEqual(parseBulkCaptureBody({ list: "L", items: [" a ", { text: "b", section: " S " }] }), {
+			ok: true, list: "L", entries: [{ text: "a" }, { text: "b", section: "S" }],
+		});
+	});
+});
+

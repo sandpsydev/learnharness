@@ -51,15 +51,17 @@ While phone access is on, **use the Mac link in your browser instead of the desk
 
 1. Make sure the Tailscale app on your phone is **on**.
 2. Open the phone link in your phone's browser. Tip: use **Share → Add to Home Screen** to get an icon.
-3. Type a question or topic in the box and tap **Save for tonight**, or **Save & start now** to begin a teaching session right away. The phone keyboard's microphone key dictates for you.
+3. Type a question or topic in the box and tap **Save to queue**, or **Save & start now** to begin a teaching session right away. The phone keyboard's microphone key dictates for you.
 
-At the Mac, your saved items show on the home screen under **Tonight's questions**. Tap **Start session** to teach from one, **Done** when finished with it, or the bin to delete it. Starting a session marks the question done.
+At the Mac, your saved items show on the home screen under **Study queue**. Tap **Start session** to teach from one, **Done** when finished with it, or the bin to delete it. Starting a session marks the question done.
+
+A topic list (for example a course's must-know list) can be added to the queue in one request. It shows as its own group under the list's name with a count, closed until you tap it, so it never buries your captured questions. Items in a group start, finish and delete the same way. To add one, send `POST /api/captures/bulk` with `{"list": "Name", "items": ["topic one", {"text": "topic two", "section": "Part A"}]}`. A `section` is an optional short heading inside the group. Sending the same list again skips items already in it.
 
 ## What's on the phone
 
 A bar at the bottom has three tabs. On a phone-sized screen the sidebar is hidden; use the back arrow at the top of a session to return home.
 
-- **Home:** the capture box, **Tonight's questions**, **New teaching session**, **Explain my miss**, and **Continue** (your recent sessions, newest first).
+- **Home:** the capture box, **Study queue**, **New teaching session**, **Explain my miss**, and **Continue** (your recent sessions, newest first).
 - **Practice:** tap one or more organ systems (or none for everything), then **Start a 5-question round**. You get short A–E questions drawn from your own notes; tap an answer, then submit. A system's chip is greyed out until you have notes tagged with it.
 - **Expert AI:** the questions waiting to be asked. It's only for looking: asking happens on the Mac, in Chrome.
 

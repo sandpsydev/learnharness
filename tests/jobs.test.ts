@@ -1589,9 +1589,10 @@ describe("prompt composition", () => {
 		// real-figure `figure` tool rules, then to 72k for the approved teaching-
 		// explanation and figure-request wording (E1–E4, Q1–Q3), 2026-11, then to 73k
 		// for the teacher's who-the-learner-is fragment, 04-whoami.md, 2026-11-23, then to
-		// 75k for the time-budget planning guidance and the Expert AI relevance rule:
-		// the owner lifted the instruction-size limit on 2026-12-19, so this stays only
-		// as a guard against an accidental dump).
+		// 75k for the time-budget planning guidance and the Expert AI relevance rule, then to
+		// 79k for the retention rules (Remember list, look-back check, differential
+		// questions, symptom-first stems): the owner lifted the instruction-size limit on
+		// 2026-12-19, so this stays only as a guard against an accidental dump).
 		//
 		// QA 2026-11-12: this loop used to read src/agent/prompts at the top level
 		// only, where nothing but README.md lives — every fragment is in a role
@@ -1599,10 +1600,11 @@ describe("prompt composition", () => {
 		// already grown past 8k. It now walks every subfolder, proves it found the
 		// fragments, and holds the two large ones at named limits just above their
 		// size on that date (practice/10-doctrine.md 17,307; teacher/60-medical-edge.md
-		// 11,656) until they are split or the owner raises them.
+		// 11,656) until they are split or the owner raises them. 60-medical-edge.md raised
+		// to 15,000 on 2026-12-19 with the retention rules (see above).
 		const OVER_8K: Record<string, number> = {
 			"practice/10-doctrine.md": 18_000,
-			"teacher/60-medical-edge.md": 12_500,
+			"teacher/60-medical-edge.md": 15_000,
 		};
 		const fragments = (fs.readdirSync("src/agent/prompts", { recursive: true }) as string[])
 			.map((f) => f.split(path.sep).join("/"))
@@ -1614,7 +1616,7 @@ describe("prompt composition", () => {
 			const limit = OVER_8K[f] ?? 8_000;
 			assert.ok(body.length <= limit, `fragment ${f} is ${body.length} chars — over its ${limit} guard`);
 		}
-		assert.ok(composeInstructions("teacher").length <= 75_000, "composed system prompt over the 75k guard");
+		assert.ok(composeInstructions("teacher").length <= 79_000, "composed system prompt over the 79k guard");
 	});
 });
 

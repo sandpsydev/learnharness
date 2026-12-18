@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, PlayIcon, Trash2Icon } from "lucide-react";
 import { OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "@/components/opening-prompt";
 import { selectedModelUnavailable, useModelSetup } from "@/components/setup-cta";
+import { TimeBudgetPicker, useTimeBudget, withTimeBudget } from "@/components/time-budget";
 
 const REFRESH_MS = 15_000;
 
@@ -27,6 +28,9 @@ export function useCaptures(initialConfigured = true) {
 	const [captures, setCaptures] = useState<CaptureItem[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [busyId, setBusyId] = useState<string | null>(null);
+	// How long the learner has; remembered, and added to the opening message of
+	// whatever session starts from here.
+	const [budget, setBudget] = useTimeBudget();
 
 	const refresh = useCallback(async () => {
 		try {
@@ -110,18 +114,18 @@ export function useCaptures(initialConfigured = true) {
 			if (!res.ok || typeof body.id !== "string" || typeof body.text !== "string" || !/^[A-Za-z0-9_-]+$/.test(body.id)) {
 				throw new Error("start failed");
 			}
-			if (!stashOpeningPrompt(body.id, body.text)) throw new Error("stash failed");
+			if (!stashOpeningPrompt(body.id, withTimeBudget(body.text, budget))) throw new Error("stash failed");
 			router.push(`/chat/${body.id}`);
 		} catch {
 			setError(OPENING_PROMPT_FAILURE);
 			setBusyId(null);
 		}
-	}, [catalog, configured, zeroKeys, router]);
+	}, [catalog, configured, zeroKeys, router, budget]);
 
-	return { captures, error, busyId, add, markDone, remove, start, refresh };
+	return { captures, error, busyId, add, markDone, remove, start, refresh, budget, setBudget };
 }
 
-type CaptureActions = Pick<ReturnType<typeof useCaptures>, "markDone" | "remove" | "start" | "busyId">;
+type CaptureActions = Pick<ReturnType<typeof useCaptures>, "markDone" | "remove" | "start" | "busyId" | "budget" | "setBudget">;
 
 const ROW_BUTTON =
 	"flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-md border border-border bg-card px-3 font-ui text-xs text-foreground transition-colors hover:bg-accent disabled:opacity-40";
@@ -211,6 +215,7 @@ export function QueueContents({ captures, actions, className }: { captures: read
 	const { loose, groups } = splitQueue(captures);
 	return (
 		<div className={className ?? "flex flex-col gap-2"}>
+			{captures.length > 0 && <TimeBudgetPicker value={actions.budget} onChange={actions.setBudget} className="flex flex-wrap items-center gap-1.5" />}
 			{loose.length > 0 && (
 				<ul className="flex flex-col gap-2">
 					{loose.map((c) => <CaptureRow key={c.id} capture={c} actions={actions} />)}
@@ -284,6 +289,7 @@ export function CaptureBox({ state, autoFocus = true }: { state: ReturnType<type
 				className="w-full resize-none rounded-xl border bg-card p-3 text-base leading-snug outline-none placeholder:text-muted-foreground focus:border-muted-foreground/50"
 			/>
 			<p data-testid="capture-privacy" className="text-xs text-muted-foreground">{NO_PATIENT_IDENTIFIERS} Text only.</p>
+			<TimeBudgetPicker value={state.budget} onChange={state.setBudget} className="flex flex-wrap items-center gap-1.5" />
 			<div className="flex gap-2">
 				<button
 					type="submit"

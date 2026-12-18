@@ -233,7 +233,7 @@ export function expertAiCitation(isoDate: string): string {
  *  Anki cards…" action (docs/medical-spec.md Phase 5); the teacher only
  *  offers and points there, and never makes or sends cards itself. */
 export const ANKI_OFFER_INSTRUCTION =
-	'Then offer, in one short line, to save the key points for Anki, and say the learner can do it with "Make Anki cards…" (right-click this session in the session list). Offer only — you cannot make or send cards, so do not write cards yourself.';
+	'If you passed something on, you may then offer, in one short line, to save the key points for Anki, and say the learner can do it with "Make Anki cards…" (right-click this session in the session list). Offer only — you cannot make or send cards, so do not write cards yourself.';
 
 function checkLine(c: CitationCheck): string {
 	const label = c.kind === "pmid" ? `PMID ${c.id}` : `DOI ${c.id}`;
@@ -274,8 +274,8 @@ export function buildAnswerBrief(
 		`Sources it gave (UpToDate topics are cited by title and section; inline source IDs are omitted because their mapping to these sources is unknown):\n${refs}`,
 		crosscheckSection(checks, lookupFailed),
 		[
-			"When you use it: compare the answer with what you taught. If anything differs, correct it plainly and cite it as " +
-				`"${cite}". If it agrees, say the provisional claim is now confirmed (cite the same way).`,
+			"This is for you, not the learner. Decide what this learner needs from it for this lesson, and compare it with what you taught. If anything differs from what you taught, correct it plainly and cite it as " +
+				`"${cite}". If it adds a must-know point they would miss, pass it on in a line or two, cited the same way. If it agrees or adds nothing they need, say nothing about it (no "confirmed") and cite the claim as "${cite}" where you next use it.`,
 			"Expert AI is an experimental Gen-AI pilot — if a reference it cites was NOT FOUND above, say that claim stays unverified instead of presenting it as settled.",
 			ANKI_OFFER_INSTRUCTION,
 		].join(" "),

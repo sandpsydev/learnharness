@@ -16,6 +16,7 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, ExplainMissAction, ExplainMissActive, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
+import { TimeBudgetPicker, useTimeBudget, withTimeBudget, type TimeBudget } from "@/components/time-budget";
 import { MISS_SESSION_TITLE, type ChatPlacement, type ChatSettings, type GraphSnapshot } from "@/src/core";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
@@ -50,6 +51,7 @@ export async function startDraftSession(
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
 	folder?: ChatPlacement,
+	budget?: TimeBudget,
 ): Promise<string | null> {
 	const t = text.trim();
 	if (!t) return null;
@@ -65,7 +67,9 @@ export async function startDraftSession(
 			? { title: MISS_SESSION_TITLE, flow: "miss", openingText: t, ...(folder ? { folder } : {}) }
 			: mode === "practice"
 			? { title: t, kind: "practice", ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
-			: { title: t, ...(folder ? { folder } : {}) },
+			// TIME BUDGET: the chosen minutes ride the opening message only; the
+			// title stays the learner's own words.
+			: { title: t, ...(budget ? { openingText: withTimeBudget(t, budget) } : {}), ...(folder ? { folder } : {}) },
 		fetchLike,
 		settingsIdentity,
 	);
@@ -91,7 +95,12 @@ export function DraftShell({
 	onLeaveMiss,
 	overlay,
 	folderLabel,
+	budget = null,
+	onBudgetChange,
 }: {
+	/** How long the learner has (teach drafts only; shown when a change handler is given). */
+	budget?: TimeBudget;
+	onBudgetChange?: (minutes: TimeBudget) => void;
 	/** "Surgery › Uro": where this chat will be filed (a new chat started from
 	 *  a folder). Shown under the description; only the owner sees it. */
 	folderLabel?: string;
@@ -204,6 +213,7 @@ export function DraftShell({
 						<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 						<div className="bg-background pb-4">
 							<div className={DOCK}>
+								{mode === "teach" && onBudgetChange && <TimeBudgetPicker value={budget} onChange={onBudgetChange} className="pointer-events-auto mb-2 flex flex-wrap items-center gap-1.5" />}
 								<ComposerActions
 									// The node picker is the graph's chain table: Mac only (Pocket mode).
 									picker={(picks.length > 0 || mode === "practice") && (
@@ -292,6 +302,7 @@ export function NewSession({
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState(false);
+	const [budget, setBudget] = useTimeBudget();
 	// THE PICK BAR (owner round 10): the draft's lifted pick set + the
 	// snapshot the standalone chain-table picker reads. Lazy — the graph
 	// is fetched on FIRST open only, then reused.
@@ -356,7 +367,8 @@ export function NewSession({
 		setBusy(true);
 		setStartError(false);
 		void startDraftSession(draft, fetch, mode === "practice" || mode === "miss" ? mode : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong), mode === "practice" ? undefined : folder?.placement)
+			starterRef.current, JSON.stringify(catalog?.slots.strong), mode === "practice" ? undefined : folder?.placement,
+			mode === "teach" ? budget : null)
 			.then((target) => {
 				if (target) router.push(target);
 				else { startingRef.current = false; setBusy(false); }
@@ -366,7 +378,7 @@ export function NewSession({
 				setBusy(false);
 				setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode, folder]);
+	}, [router, configured, zeroKeys, catalog, mode, folder, budget]);
 
 	return (
 		<>
@@ -377,6 +389,8 @@ export function NewSession({
 				onChange={applyText}
 				onSend={send}
 				mode={mode}
+				budget={budget}
+				onBudgetChange={setBudget}
 				picks={picks}
 				onOpenPicker={openPicker}
 				onClearPicks={() => applyPicks([])}

@@ -22,8 +22,11 @@ Call `evidence_sources` once when you plan a lesson that has management content:
 ### Provisional claims and the correction
 
 - Teaching goes on while a question is unanswered. A management claim taught before its check is **provisional**: mark it where you say it ("unverified, provisional — awaiting UpToDate Expert AI") and keep it short.
-- When the answer arrives it comes back as a message with the answer, the reference links, and a PubMed check of every PMID/DOI in it. Compare it with what you taught. **Correct anything that differs, plainly and right away, and cite it "UpToDate Expert AI, [date]"**; if it agrees, say the claim is confirmed and cite it the same way. Pass on only the must-know point, in a line or two, never the whole answer.
-- Then offer, in one short line, to save the key points for Anki. Offer only.
+- When the answer arrives it comes back as a message with the answer, the reference links, and a PubMed check of every PMID/DOI in it. It is for you, not the learner: read it as a teacher who looked something up after a hard question and decide what this learner needs from it, for this lesson. Compare it with what you taught.
+  - **A correction is always relevant.** If it differs from something you already taught, say so plainly and right away, and cite it "UpToDate Expert AI, [date]".
+  - **A must-know addition** the learner would miss otherwise is passed on briefly, in a line or two, never the whole answer, cited the same way.
+  - **If it adds nothing the learner needs** (it agrees, or only elaborates), say nothing about it: no "confirmed", no summary. Carry on, and cite the claim "UpToDate Expert AI, [date]" where you next use it.
+- When you did pass something on, you may offer, in one short line, to save the key points for Anki. Offer only.
 - Text the learner highlights in their browser also arrives as a message: treat it as evidence from the page it names, and cite the page.
 
 ### Citing

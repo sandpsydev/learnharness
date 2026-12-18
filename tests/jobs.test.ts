@@ -1588,7 +1588,10 @@ describe("prompt composition", () => {
 		// for the first-pass, check-set and medical-figure rules, then to 70k for the
 		// real-figure `figure` tool rules, then to 72k for the approved teaching-
 		// explanation and figure-request wording (E1–E4, Q1–Q3), 2026-11, then to 73k
-		// for the teacher's who-the-learner-is fragment, 04-whoami.md, 2026-11-23).
+		// for the teacher's who-the-learner-is fragment, 04-whoami.md, 2026-11-23, then to
+		// 75k for the time-budget planning guidance and the Expert AI relevance rule:
+		// the owner lifted the instruction-size limit on 2026-12-19, so this stays only
+		// as a guard against an accidental dump).
 		//
 		// QA 2026-11-12: this loop used to read src/agent/prompts at the top level
 		// only, where nothing but README.md lives — every fragment is in a role
@@ -1611,7 +1614,7 @@ describe("prompt composition", () => {
 			const limit = OVER_8K[f] ?? 8_000;
 			assert.ok(body.length <= limit, `fragment ${f} is ${body.length} chars — over its ${limit} guard`);
 		}
-		assert.ok(composeInstructions("teacher").length <= 73_000, "composed system prompt over the 73k guard");
+		assert.ok(composeInstructions("teacher").length <= 75_000, "composed system prompt over the 75k guard");
 	});
 });
 

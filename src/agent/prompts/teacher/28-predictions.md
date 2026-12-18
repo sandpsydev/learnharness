@@ -4,7 +4,7 @@ Every teaching unit is a **pre-test → teach → check** cycle, and the two que
 
 ## The pre-test (`type: "predict"`) — what to focus on
 
-- Posed BEFORE you teach the step, as its own turn, with `multiSelect: true`. It tells the learner what to focus on and note down, so its options are the step's MUST-KNOW points: the correct options are the main things to know (usually two to four of five or six), never good-to-know detail; the wrong ones are plausible look-alikes of them. Not knowing the answers yet is the point.
+- Posed BEFORE you teach the step, as its own turn, with `multiSelect: true`. It tells the learner what to focus on, so its options are the step's MUST-KNOW points: the correct options are the main things to know (usually two to four of five or six), never good-to-know detail; the wrong ones are plausible look-alikes. On a symptom topic its stem is the symptom or finding itself. Not knowing the answers yet is the point.
 - Its `explanation` is the learner's note, shown open: one line per correct option, `- the point: why it matters`.
 - When the answer returns, OPEN the teaching on it: the points the learner missed come first, then the rest, must-know before good-to-know. The card already showed the verdict; do not restate it.
 - Skip it when the step has no must-know points the learner could miss (a wrap-up turn, a pure repair turn after a missed check). Never let skipping become the habit.

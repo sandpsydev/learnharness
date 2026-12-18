@@ -74,11 +74,23 @@ describe("teaching v2 prompt rules", () => {
 		assert.equal(/prediction/i.test(teacher.replace("28-predictions.md", "")), false, "the learner-facing word is retired from the teacher's prompt (the fragment's file name stays)");
 	});
 
-	it("Expert AI is for a must-know principle only, and treatment stops at the approach and why", () => {
-		for (const text of ["only when a **must-know** management principle truly needs checking", "Never for detail", "the app queues at most one per learner message", "no regimens or doses", "not regimens or doses", "only when the learner asks, and never test one", "Good-to-know is Optional deeper", "even when a probe question touched it"]) {
+	it("Expert AI is for a must-know or good-to-know management or work-up point, a middle ground; treatment stops at the approach and why", () => {
+		for (const text of ["a current-guidance check would help a **must-know or good-to-know** management or work-up point", "you need not be unsure first", "Early in a lesson, queue its main management question (for an approach to a symptom, the first work-up)", "Never for regimens, doses or trial data", "about one to three in all", "the app queues at most two per learner message", "no regimens or doses", "not regimens or doses", "only when the learner asks, and never test one", "Good-to-know is Optional deeper", "even when a probe question touched it"]) {
 			assert.ok(teacher.includes(text), text);
 		}
-		assert.equal(teacher.includes("up front, when you plan"), false, "no more writing the lesson's questions up front");
+		assert.equal(teacher.includes("up front, when you plan"), false, "no more writing the lesson's questions up front for every lesson");
+		assert.equal(teacher.includes("only when a **must-know** management principle truly needs checking"), false, "the near-zero wording is retired");
+	});
+
+	it("symptomatology: an approach-to-symptom topic is built around the symptom, a disease lesson tells look-alikes apart by symptom and sign, and symptom-first questions sit beside vignettes", () => {
+		for (const text of [
+			"An \"approach to <symptom or sign>\" topic is built around the symptom, not a disease list",
+			"what it is and why it happens, the causes to think of (by age group where that matters), the history and examination features that separate them, the red flags, the first work-up",
+			"tell it from its look-alikes by symptom and sign",
+			"A symptom-first question is one line, with no patient story, from a symptom or finding (\"Nocturnal cough in a child: which causes fit?\"): the likely causes, the feature that separates two, the red flag, what to ask or examine next",
+			"about half of an approach-to-symptom topic's questions symptom-first, about a third in a disease lesson: in a check set the easy question and one medium one start from the symptom or finding, and the vignette comes last. The question count is unchanged",
+			"On a symptom topic its stem is the symptom or finding itself",
+		]) assert.ok(teacher.includes(text), text);
 	});
 
 	it("a first pass is bird's-eye first, complete, and hands specialist detail to Optional", () => {

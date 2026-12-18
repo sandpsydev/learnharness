@@ -44,7 +44,7 @@ const queueInput = Type.Object({
 				prompt: Type.String({
 					description:
 						"The full question for UpToDate Expert AI. SELF-CONTAINED: every question starts a fresh conversation, so include all the clinical context it needs " +
-						"(age band, sex, setting, comorbidities, the decision at stake) and ask for the first-line approach and why, briefly, with no regimens or doses. GENERIC: never a name, hospital number, date, " +
+						"(age band, sex, setting, comorbidities, the decision at stake) and ask for the approach and why, briefly, with no regimens or doses. GENERIC: never a name, hospital number, date, " +
 						"or any identifier — even if the learner mentioned a real patient; describe the case in the abstract.",
 				}),
 				claim: Type.Optional(
@@ -123,8 +123,8 @@ export function verifyTools(ctx: VerifyToolContext): Record<string, AgentTool<an
 			name: "verify_queue",
 			label: "verify_queue",
 			description:
-				"Queue a question for UpToDate Expert AI, only when a must-know management principle (first-line choice and why) truly needs checking, never for detail. " +
-				"The paired browser extension asks each one and returns its finished answer automatically when automatic mode is enabled; manual controls remain available. This call never waits for it. " +
+				"Queue a question for UpToDate Expert AI when a current-guidance check would help a must-know or good-to-know management or work-up point, never for regimens, doses or trial data. " +
+				"The paired browser extension asks each one and returns its answer automatically when enabled. This call never waits for it. " +
 				"Call with no `questions` to list this session's queue. Prompts must be self-contained and contain no identifiers.",
 			parameters: queueInput,
 			execute: async (toolCallId, params, signal) => {

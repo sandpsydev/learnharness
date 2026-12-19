@@ -439,21 +439,24 @@ export function parseCustomModelOverridesBody(
 
 /** The section→parser map for PUT /api/settings/[section]. The custom endpoint
  *  is NOT a section — it connects via POST /api/custom-provider. */
-/** obsidian: { vaultPath?: string } — "~" is expanded; an empty path turns the copy off. */
+/** obsidian: { vaultPath?: string, recapOnDone?: boolean } — "~" is expanded; an empty path turns the copy off.
+ *  The section is replaced whole, so a save that leaves recapOnDone out puts it back to its default (on). */
 export function parseObsidianSettingsBody(body: unknown): SettingsBodyResult<ObsidianSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	if (raw.vaultPath === undefined || raw.vaultPath === null) return { ok: true, settings: {} };
+	if (raw.recapOnDone !== undefined && typeof raw.recapOnDone !== "boolean") return { ok: false, error: "recapOnDone must be true or false" };
+	const recap: ObsidianSettings = typeof raw.recapOnDone === "boolean" ? { recapOnDone: raw.recapOnDone } : {};
+	if (raw.vaultPath === undefined || raw.vaultPath === null) return { ok: true, settings: recap };
 	if (typeof raw.vaultPath !== "string") return { ok: false, error: "vaultPath must be a string" };
 	let p = raw.vaultPath.trim();
-	if (p === "") return { ok: true, settings: {} };
+	if (p === "") return { ok: true, settings: recap };
 	if (p === "~" || p.startsWith("~/")) p = os.homedir() + p.slice(1);
 	if (!(p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p))) {
 		return { ok: false, error: "vaultPath must be the full path of a folder (starting with / or ~)." };
 	}
 	// Trailing separators carry no meaning.
 	p = p.length > 1 ? p.replace(/[\\/]+$/, "") || "/" : p;
-	return { ok: true, settings: { vaultPath: p } };
+	return { ok: true, settings: { vaultPath: p, ...recap } };
 }
 
 export const SETTINGS_SECTIONS = {

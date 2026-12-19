@@ -36,7 +36,7 @@ import {
 import { placementView } from "../core/placement.ts";
 import type { GraphStore, PlacementStore, RecapStore, ReviewStore } from "../core/ports.ts";
 import { recapStem, renderRecapNote, sessionFacts } from "../core/session-recap.ts";
-import type { UserSettings } from "../core/settings.ts";
+import { recapOnDoneEnabled, type UserSettings } from "../core/settings.ts";
 import { createVault, VaultError, vaultProblem } from "../store/obsidian-vault.ts";
 
 // Settings checks a vault folder when it is saved (app/api/settings/[section]).
@@ -194,6 +194,7 @@ export function createObsidianSync(deps: ObsidianSyncDeps) {
 			appFolder: configured ? `${configured.replace(/[\\/]+$/, "")}${path.sep}${OBSIDIAN_APP_FOLDER}` : null,
 			suggested: deps.suggest(),
 			state: live ? (s.state === "off" ? "idle" : s.state) : "off",
+			recapOnDone: recapOnDoneEnabled(deps.readSettings()),
 			...(live && s.problem ? { problem: s.problem } : {}),
 			...(live && s.lastSyncAt ? { lastSyncAt: s.lastSyncAt } : {}),
 			...(live && s.lastReport ? { lastReport: s.lastReport } : {}),

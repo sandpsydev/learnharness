@@ -15,6 +15,7 @@ import { CircleHelpIcon, ClipboardXIcon, DumbbellIcon, EyeIcon, EyeOffIcon, Plus
 import { DoneTick, GroupedSessions, folderApi, newChatHref, useCollapsedFolders, useHideDone } from "@/components/chat-folders";
 import { CaptureBox, QueueContents, useCaptures } from "@/components/captures";
 import { LhMark } from "@/components/lh-mark";
+import { RecapNoteLine } from "@/components/recap-note-line";
 import { sessionMeta } from "@/components/sidebar";
 import { cn } from "@/lib/utils";
 import { formatLastQuiz, quizHref, type ChatFolderTree, type ChatListItem, type ChatPlacement, type QuizScope } from "@/src/core";
@@ -22,6 +23,10 @@ import { formatLastQuiz, quizHref, type ChatFolderTree, type ChatListItem, type 
 /** Sessions shown before "Show all". */
 export const RECENT_SESSIONS = 6;
 const REFRESH_MS = 30_000;
+/** While a recap is being written or waiting, the list is looked at more often so its line comes and goes promptly. */
+const RECAP_REFRESH_MS = 3_000;
+/** After a done tick the recap is asked for just after the answer; look again once it has had time to start. */
+const AFTER_TICK_MS = 600;
 
 const BIG_BUTTON =
 	"flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 font-ui text-sm transition-colors hover:bg-accent";
@@ -51,6 +56,7 @@ export function PhoneSessionRow({ chat, onToggleDone }: { chat: ChatListItem; on
 					{chat.lastQuiz && (
 						<span data-testid="last-quiz" className="block text-xs text-muted-foreground/70">{formatLastQuiz(chat.lastQuiz)}</span>
 					)}
+					<RecapNoteLine note={chat.recapNote} />
 				</span>
 				{teach && (
 					// A sibling link, not inside the row link: a row tap opens the lesson, this opens its quiz.
@@ -203,6 +209,8 @@ export function PhoneHome({ initialConfigured }: { initialConfigured: boolean })
 	const [sessions, setSessions] = useState<ChatListItem[] | null>(null);
 	const [folders, setFolders] = useState<ChatFolderTree>({ subjects: [] });
 	const [reload, setReload] = useState(0);
+	// A recap in progress (writing or waiting) is shown as a line on its row, so poll faster while there is one.
+	const recapBusy = sessions?.some((c) => c.recapNote?.state === "writing" || c.recapNote?.state === "waiting") === true;
 
 	useEffect(() => {
 		let live = true;
@@ -216,7 +224,7 @@ export function PhoneHome({ initialConfigured }: { initialConfigured: boolean })
 				})
 				.catch(() => { /* offline or restarting: the next refresh catches up */ });
 		void load();
-		const timer = setInterval(() => void load(), REFRESH_MS);
+		const timer = setInterval(() => void load(), recapBusy ? RECAP_REFRESH_MS : REFRESH_MS);
 		const onVisible = () => { if (document.visibilityState === "visible") void load(); };
 		document.addEventListener("visibilitychange", onVisible);
 		return () => {
@@ -224,13 +232,15 @@ export function PhoneHome({ initialConfigured }: { initialConfigured: boolean })
 			clearInterval(timer);
 			document.removeEventListener("visibilitychange", onVisible);
 		};
-	}, [reload]);
+	}, [reload, recapBusy]);
 
-	// The done tick: show it at once, then ask the server; a refusal refetches.
+	// The done tick: show it at once, then ask the server; a refusal refetches. A tick that went through also
+	// refetches a moment later, so the "writing the recap" line appears without waiting for the next poll.
 	const onToggleDone = useCallback(async (chat: ChatListItem) => {
 		const next = !chat.done;
 		setSessions((prev) => (prev ? prev.map((c) => (c.id === chat.id ? { ...c, done: next || undefined } : c)) : prev));
 		if (await folderApi.setDone(chat.id, next)) setReload((n) => n + 1);
+		else setTimeout(() => setReload((n) => n + 1), AFTER_TICK_MS);
 	}, []);
 
 	return (

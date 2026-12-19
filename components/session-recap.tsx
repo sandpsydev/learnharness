@@ -4,8 +4,10 @@
  * The Session recap button (medical fork, docs/medical-spec.md "Session
  * recap"): in a teaching session's top bar, at every width. One click writes
  * one review note for that session into the Obsidian vault, from what the
- * session covered. It spends the ChatGPT allowance (one model call), so
- * nothing here ever starts by itself: the learner clicks, sees progress (or a
+ * session covered. It spends the ChatGPT allowance (one model call), so it
+ * starts only from the learner: this click, or ticking the lesson done (then
+ * the panel says so, or says the lesson is waiting its turn, or why no recap
+ * was written, and this button is the retry). The learner sees progress (or a
  * plain error), and then gets "Open in Obsidian" and the note's path. Clicking
  * again later rewrites the generated part from the whole session and keeps
  * the learner's own notes.
@@ -151,7 +153,7 @@ export function SessionRecapView(props: {
 			<div>
 				<p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Session recap</p>
 				<p className="text-xs text-muted-foreground/80">
-					Writes a review note into your Obsidian vault from what this session covered, with pictures for the visual points, to revise and test yourself from. It uses your AI allowance (the note, plus a short search for each new picture), so it only runs when you click.
+					Writes a review note into your Obsidian vault from what this session covered, with pictures for the visual points, to revise and test yourself from. It uses your AI allowance (the note, plus a short search for each new picture), so it only runs when you click here or tick the lesson done.
 				</p>
 			</div>
 
@@ -176,6 +178,23 @@ export function SessionRecapView(props: {
 				</p>
 			)}
 
+			{!running && status?.note && (
+				<div className="flex items-start justify-between gap-3 rounded-sm border border-border px-3 py-2">
+					<p className="min-w-0 text-xs text-amber-600 dark:text-amber-400" data-testid="session-recap-auto-note">
+						You ticked this lesson done, but its recap was not written: {status.note} “{recap ? "Refresh recap" : "Write recap"}” below tries again.
+					</p>
+					<button type="button" className="shrink-0 text-xs text-muted-foreground hover:text-foreground" data-testid="session-recap-note-dismiss" onClick={props.onDismiss}>
+						Dismiss
+					</button>
+				</div>
+			)}
+
+			{!running && status?.queued && (
+				<p className="text-xs text-muted-foreground" data-testid="session-recap-queued">
+					You ticked this lesson done. Its recap is waiting for the other recap to finish and will start by itself.
+				</p>
+			)}
+
 			{running && (
 				<div className="flex items-center justify-between gap-3 rounded-sm border border-border px-3 py-2" data-testid="session-recap-run">
 					<p className="flex min-w-0 items-center gap-2 text-xs" data-testid="session-recap-run-line">
@@ -188,7 +207,13 @@ export function SessionRecapView(props: {
 				</div>
 			)}
 
-			{!running && run?.error && (
+			{running && run?.auto && (
+				<p className="text-xs text-muted-foreground/80" data-testid="session-recap-auto-line">
+					Started when you ticked this lesson done.
+				</p>
+			)}
+
+			{!running && run?.error && run.error !== status?.note && (
 				<div className="flex items-start justify-between gap-3 rounded-sm border border-border px-3 py-2">
 					<p role="alert" className="min-w-0 text-xs text-red-500" data-testid="session-recap-run-error">
 						{run.error}

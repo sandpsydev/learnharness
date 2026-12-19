@@ -1,7 +1,7 @@
 /**
  * Session recap (medical fork, docs/medical-spec.md "Session recap"): one
- * Obsidian review note per teaching session, written only when the learner
- * asks for it. Types and constants only, browser-safe. The behaviour lives in
+ * Obsidian review note per teaching session, written when the learner asks
+ * for it or ticks the lesson done. Types and constants only, browser-safe. The behaviour lives in
  * core/session-recap.ts (what the model is shown, the check on what it hands
  * back, the note) and server/recap.ts (the run).
  */
@@ -90,6 +90,8 @@ export interface RecapRunState {
 	startedAt: string;
 	finishedAt?: string;
 	phase?: RecapPhase;
+	/** Started by the learner's done tick rather than the button (owner, 2026-12-20). */
+	auto?: true;
 	/** While pictures are being found: which one ("Finding a picture: stone morphology (2 of 4)"). */
 	current?: string;
 	/** A plain line for the learner when the run ended in failure. */
@@ -104,6 +106,10 @@ export interface RecapStatus {
 	/** Any run is writing a recap right now (one at a time, whichever session). */
 	busy: boolean;
 	run: RecapRunState | null;
+	/** This session ticked done and is waiting its turn behind another recap. */
+	queued?: boolean;
+	/** Why the recap a done tick should have started could not run or failed, in plain words. */
+	note?: string;
 	recap: {
 		generatedAt: string;
 		/** Where the note is, relative to the app folder; absent when it has not reached the vault yet. */
@@ -116,4 +122,12 @@ export interface RecapStatus {
 		newMessages: number;
 		topics: number;
 	} | null;
+}
+
+/** The small line a lesson's row carries in the session list (owner, 2026-12-20): the recap is
+ *  being written, is waiting for another one to finish, or could not be written (and why).
+ *  Absent when there is nothing to say. */
+export interface RecapListNote {
+	state: "writing" | "waiting" | "problem";
+	text: string;
 }

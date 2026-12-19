@@ -281,6 +281,14 @@ describe("entry points", () => {
 		assert.deepEqual(opened, ["c1"]);
 		assert.equal(has("last-quiz"), false, "no note before any quiz");
 	});
+	it("a lesson row on the desktop and on the phone shows the recap line after the done tick, and nothing without one", () => {
+		const note = { state: "waiting" as const, text: "Recap waiting for another one to finish" };
+		const desktop = markup(<SessionRow chat={chat({ done: true, recapNote: note })} active={false} onOpen={() => {}} onToggleDone={() => {}} />);
+		assert.equal(desktop.querySelector('[data-testid="recap-note"]')!.textContent, note.text);
+		const phone = markup(<ul><PhoneSessionRow chat={chat({ done: true, recapNote: { state: "problem", text: "Recap not written: No model is set for writing recaps yet." } })} onToggleDone={() => {}} /></ul>);
+		assert.equal(phone.querySelector('[data-testid="recap-note"]')!.getAttribute("data-state"), "problem");
+		assert.equal(markup(<SessionRow chat={chat()} active={false} onOpen={() => {}} onToggleDone={() => {}} />).querySelector('[data-testid="recap-note"]'), null);
+	});
 	it("a plain row (no handler) has no Quiz button", () => {
 		assert.equal(markup(<SessionRow chat={chat()} active={false} onOpen={() => {}} onToggleDone={() => {}} />).querySelector('[data-testid="row-quiz"]'), null);
 	});

@@ -503,6 +503,14 @@ export interface CompactionSettings {
 export interface ObsidianSettings {
 	/** Absolute path of the vault folder. The app writes only inside a LearnHarness/ folder in it. */
 	vaultPath?: string;
+	/** Write a lesson's session recap when the learner ticks it done (owner, 2026-12-20). On unless this is
+	 *  false, so a record that never mentions it reads as on; off gives back the button-only behaviour. */
+	recapOnDone?: boolean;
+}
+
+/** Whether ticking a lesson done writes its recap (on unless the learner turned it off). */
+export function recapOnDoneEnabled(settings: UserSettings | null | undefined): boolean {
+	return settings?.obsidian?.recapOnDone !== false;
 }
 
 /** THE record. Every section optional (delta); unknown top-level keys are
@@ -838,6 +846,7 @@ function sanitizeObsidian(raw: Record<string, unknown>): ObsidianSettings {
 		const p = raw.vaultPath.trim();
 		if (p !== "" && (p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p))) out.vaultPath = p;
 	}
+	if (typeof raw.recapOnDone === "boolean") out.recapOnDone = raw.recapOnDone;
 	return out;
 }
 

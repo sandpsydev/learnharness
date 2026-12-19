@@ -102,7 +102,10 @@ describe("a result delivered by a process that does not own the reply", () => {
 		const other = otherProcess();
 		writeLease(chat.id, { pid: other.pid!, startedAt: Date.now() });
 
-		const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "verify_vq_fixture" });
+		// Not a research kind: a research or Expert AI result is teacher-only and
+		// never wakes an idle chat (#54), so it could never reach the wake this
+		// test proves. A PDF reading wakes the teacher like any other result.
+		const job = jobStore.createJob({ kind: "pdf", chatId: chat.id, toolCallId: "pdf_fixture" });
 		const result = { brief: "Fixture answer.", sources: [] };
 		jobStore.updateJob(job.id, { status: "done", result, delivery: { kind: "result", status: "pending" } });
 		const steer = buildSubagentSteer(job, result);

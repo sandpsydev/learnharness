@@ -9,7 +9,7 @@ import * as os from "node:os";
 import { after, describe, it } from "node:test";
 import { GET as obsidianGet, POST as obsidianPost } from "../app/api/obsidian/route.ts";
 import { GET as reviewGet, POST as reviewPost } from "../app/api/review/route.ts";
-import { sanitizeUserSettings } from "../src/core/settings.ts";
+import { recapOnDoneEnabled, sanitizeUserSettings } from "../src/core/settings.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../src/core/settings.ts";
 import { SETTINGS_SECTIONS, obsidianSync, reviewService } from "../src/server/index.ts";
 
@@ -124,5 +124,26 @@ describe("/api/review", () => {
 			throw new Error("boom");
 		};
 		assert.equal((await post(reviewPost, { action: "write-all" })).status, 500);
+	});
+});
+
+describe("the recap-on-done switch (owner, 2026-12-20)", () => {
+	const parse = SETTINGS_SECTIONS.obsidian;
+
+	it("rides in the obsidian section next to the folder, and a save that omits it puts it back to its default", () => {
+		assert.deepEqual(parse({ vaultPath: "/Users/me/Vault", recapOnDone: false }), { ok: true, settings: { vaultPath: "/Users/me/Vault", recapOnDone: false } });
+		assert.deepEqual(parse({ recapOnDone: false }), { ok: true, settings: { recapOnDone: false } });
+		assert.deepEqual(parse({ vaultPath: "/Users/me/Vault" }), { ok: true, settings: { vaultPath: "/Users/me/Vault" } });
+		assert.equal(parse({ vaultPath: "/v", recapOnDone: "no" }).ok, false);
+	});
+
+	it("is kept in the record, reads as on when absent or malformed, and off only when it is false", () => {
+		assert.deepEqual(sanitizeUserSettings({ version: 1, obsidian: { vaultPath: "/v", recapOnDone: false } })?.obsidian, { vaultPath: "/v", recapOnDone: false });
+		assert.deepEqual(sanitizeUserSettings({ version: 1, obsidian: { recapOnDone: "false" } })?.obsidian, {});
+		assert.equal(recapOnDoneEnabled(null), true);
+		assert.equal(recapOnDoneEnabled({ version: 1 }), true);
+		assert.equal(recapOnDoneEnabled({ version: 1, obsidian: { vaultPath: "/v" } }), true);
+		assert.equal(recapOnDoneEnabled({ version: 1, obsidian: { recapOnDone: true } }), true);
+		assert.equal(recapOnDoneEnabled({ version: 1, obsidian: { recapOnDone: false } }), false);
 	});
 });

@@ -19,7 +19,7 @@ const noop = () => {};
 
 describe("the Obsidian settings section", () => {
 	const view = (status: ObsidianStatus | null, over: Partial<Parameters<typeof ObsidianView>[0]> = {}) =>
-		renderToStaticMarkup(createElement(ObsidianView, { status, draft: status?.vaultPath ?? "", onDraft: noop, onSave: noop, onClear: noop, onSyncNow: noop, busy: false, error: null, ...over }));
+		renderToStaticMarkup(createElement(ObsidianView, { status, draft: status?.vaultPath ?? "", onDraft: noop, onSave: noop, onClear: noop, onSyncNow: noop, onRecapOnDone: noop, busy: false, error: null, ...over }));
 
 	it("starts off: an empty field, no status controls, and a suggestion that is offered but not applied", () => {
 		const html = view({ vaultPath: null, appFolder: null, suggested: "/Users/me/SlideScribe/vault", state: "off" });
@@ -38,6 +38,18 @@ describe("the Obsidian settings section", () => {
 		assert.match(html, /Last update: 14 notes · 4 written · 1 renamed/);
 		assert.ok(html.includes("obsidian-sync") && html.includes("obsidian-clear"));
 		assert.ok(!html.includes("obsidian-suggest"));
+	});
+
+	it("carries the recap switch beside the folder: on unless the status says it was turned off", () => {
+		const base = { vaultPath: "/v", appFolder: "/v/LearnHarness", suggested: null, state: "idle" as const };
+		const on = view(base);
+		assert.match(on, /Write the recap when I tick a lesson done/);
+		assert.match(on, /data-testid="obsidian-recap-on-done-input"[^>]*checked=""/);
+		assert.match(view({ ...base, recapOnDone: true }), /data-testid="obsidian-recap-on-done-input"[^>]*checked=""/);
+		assert.ok(!/data-testid="obsidian-recap-on-done-input"[^>]*checked=""/.test(view({ ...base, recapOnDone: false })));
+		// Shown before a vault folder is chosen too, and disabled only until the status has loaded.
+		assert.match(view({ vaultPath: null, appFolder: null, suggested: null, state: "off" }), /obsidian-recap-on-done-input/);
+		assert.match(view(null), /obsidian-recap-on-done-input"[^>]*disabled/);
 	});
 
 	it("shows a problem as an alert", () => {

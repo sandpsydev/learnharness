@@ -168,6 +168,8 @@ export interface ObsidianStatus {
 	/** A starting point the learner can accept (never applied on its own). */
 	suggested: string | null;
 	state: "off" | "idle" | "waiting" | "syncing" | "error";
+	/** Ticking a lesson done writes its recap (the Settings switch; on unless turned off). */
+	recapOnDone?: boolean;
 	problem?: string;
 	lastSyncAt?: string;
 	lastReport?: ObsidianSyncReport;

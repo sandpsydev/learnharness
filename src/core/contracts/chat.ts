@@ -12,6 +12,7 @@ import type { PlanGroup, PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
 import type { ChatPlacement } from "../chat-folders.ts";
 import type { LastQuiz } from "../lesson-quiz.ts";
+import type { RecapListNote } from "./recap.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -300,6 +301,8 @@ export interface ChatListItem extends ChatSummary {
 	/** The newest lesson quiz that touched this chat, as plain information
 	 *  (never a due date). Attached by the list route from the quiz file. */
 	lastQuiz?: LastQuiz;
+	/** The recap line (writing, waiting, or why it couldn't be written), from the recap service. */
+	recapNote?: RecapListNote;
 	busy: boolean;
 	/** Live compaction liveness (turn-liveness's twin): true while a
 	 *  background context compaction holds the chat's model gate. The

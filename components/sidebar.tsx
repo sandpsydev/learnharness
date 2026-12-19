@@ -64,6 +64,7 @@ const STORAGE_KEY = "lh:sidebar-open";
 import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/src/core";
 import type { UpdateState } from "@/components/settings/update-settings.tsx";
 import { FilePathDropZone } from "@/components/file-path-drop-zone";
+import { RecapNoteLine } from "@/components/recap-note-line";
 const SIDEBAR_AUTOCLOSE = 928;
 
 // Module scope, guarded for SSR (the server has no navigator).
@@ -349,6 +350,7 @@ export function SessionRow({
 				{chat.lastQuiz && (
 					<span data-testid="last-quiz" className="block text-xs text-muted-foreground/70">{formatLastQuiz(chat.lastQuiz)}</span>
 				)}
+				<RecapNoteLine note={chat.recapNote} />
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
 			    was left of the name; right-aligned keeps the titles flush with

@@ -1,6 +1,6 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
 import { missSessionTitle, newGraphContextMessage, newMissFlowMessage, type GraphContextPick } from "@/src/core";
-import { compactionInFlight, convertDoneTagsOnce, createStampedChat, isTurnRunning, listChats, placementFromBody, stores, titleFromPrompt, withFolderState, withLastQuiz } from "@/src/server";
+import { compactionInFlight, convertDoneTagsOnce, createStampedChat, isTurnRunning, listChats, placementFromBody, stores, titleFromPrompt, withFolderState, withLastQuiz, withRecapNotes } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -22,7 +22,7 @@ export async function GET() {
 		})) satisfies ChatListItem[],
 	);
 	// The "last quiz" note per lesson, from the quiz file (plain information).
-	const chats = withLastQuiz(withFolders.chats);
+	const chats = withRecapNotes(withLastQuiz(withFolders.chats));
 	const folders = withFolders.folders;
 	// folders: the Subject > Topic tree, so one fetch draws the grouped list.
 	return Response.json({ chats, folders });

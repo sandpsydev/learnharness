@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { RecapNoteLine } from "../components/recap-note-line.tsx";
 import { SessionRecapView, movedOnLine, recapRunLine } from "../components/session-recap.tsx";
 import type { RecapStatus } from "../src/core/index.ts";
 
@@ -20,11 +21,34 @@ const view = (s: RecapStatus | null, over: Partial<Parameters<typeof SessionReca
 	renderToStaticMarkup(createElement(SessionRecapView, { status: s, error: null, posting: false, onWrite: noop, onStop: noop, onDismiss: noop, onOpenObsidianSettings: noop, ...over }));
 
 describe("the Session recap panel", () => {
-	it("starts with a Write recap button and says it only runs on a click", () => {
+	it("starts with a Write recap button and says it only runs on a click or the done tick", () => {
 		const html = view(status());
 		assert.match(html, /data-testid="session-recap-write"[^>]*>Write recap</);
 		assert.ok(!html.includes('session-recap-write" disabled'));
-		assert.match(html, /so it only runs when you click\./);
+		assert.match(html, /so it only runs when you click here or tick the lesson done\./);
+	});
+
+	it("says a running recap was started by the done tick, and that a lesson in line will start by itself", () => {
+		const started = view(status({ busy: true, run: { chatId: "c", running: true, startedAt: "2026-12-20T08:00:00Z", phase: "writing", auto: true } }));
+		assert.match(started, /data-testid="session-recap-auto-line"[^>]*>\s*Started when you ticked this lesson done\./);
+		assert.ok(!view(status({ busy: true, run: { chatId: "c", running: true, startedAt: "2026-12-20T08:00:00Z", phase: "writing" } })).includes("session-recap-auto-line"));
+		const waiting = view(status({ busy: true, queued: true }));
+		assert.match(waiting, /data-testid="session-recap-queued"[^>]*>\s*You ticked this lesson done\. Its recap is waiting for the other recap to finish and will start by itself\./);
+		assert.ok(!view(status()).includes("session-recap-queued"));
+	});
+
+	it("says why a ticked lesson has no recap, once, with a way to dismiss it and the button as the retry", () => {
+		const note = "Set your Obsidian vault folder in Settings → Obsidian first — recaps are written into it.";
+		const html = view(status({ vault: { configured: false }, note }));
+		assert.match(html, /data-testid="session-recap-auto-note"[^>]*>You ticked this lesson done, but its recap was not written: Set your Obsidian vault folder/);
+		assert.match(html, /“Write recap” below tries again/);
+		assert.match(html, /data-testid="session-recap-note-dismiss"/);
+		// The run's own error is the same words: it is shown once, as the note.
+		const failed = "Couldn't write the recap: boom";
+		const both = view(status({ note: failed, run: { chatId: "c", running: false, startedAt: "2026-12-20T08:00:00Z", error: failed, auto: true } }));
+		assert.ok(both.includes("session-recap-auto-note") && !both.includes("session-recap-run-error"));
+		assert.match(view(status({ note, recap: { generatedAt: "2026-12-20T08:00:00Z", newMessages: 0, topics: 1 } })), /“Refresh recap” below tries again/);
+		assert.ok(!view(status()).includes("session-recap-auto-note"));
 	});
 
 	it("points at Settings → Obsidian and disables the button when no vault folder is set", () => {
@@ -105,5 +129,24 @@ describe("the Session recap helpers", () => {
 	it("says nothing about new messages when there are none", () => {
 		assert.equal(movedOnLine(0), null);
 		assert.match(movedOnLine(1)!, /1 new message since/);
+	});
+});
+
+describe("the recap line on a lesson row", () => {
+	const line = (note: Parameters<typeof RecapNoteLine>[0]["note"]) => renderToStaticMarkup(createElement(RecapNoteLine, { note }));
+
+	it("says the recap is being written or is waiting, in plain words", () => {
+		assert.match(line({ state: "writing", text: "Writing the recap…" }), /data-testid="recap-note" data-state="writing"[^>]*>Writing the recap…</);
+		assert.match(line({ state: "waiting", text: "Recap waiting for another one to finish" }), /data-state="waiting"[^>]*>Recap waiting for another one to finish</);
+	});
+
+	it("says why a ticked lesson has no recap, in the warning colour", () => {
+		const html = line({ state: "problem", text: "Recap not written: No model is set for writing recaps yet." });
+		assert.match(html, /data-state="problem" class="[^"]*text-amber-600/);
+		assert.match(html, />Recap not written: No model is set/);
+	});
+
+	it("renders nothing when there is nothing to say", () => {
+		assert.equal(line(undefined), "");
 	});
 });

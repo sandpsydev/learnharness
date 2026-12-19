@@ -9,6 +9,8 @@
  * - A suggested folder is offered with one click, never applied on its own.
  * - The live copy needs no button; "Update notes now" just doesn't wait for
  *   the next change.
+ * - One switch beside it (owner, 2026-12-20): write a lesson's session recap
+ *   when it is ticked done. On by default; off leaves only the Recap button.
  *
  * The view is presentational (ObsidianView) so render tests pin its markup;
  * ObsidianSection owns the fetches.
@@ -60,6 +62,7 @@ export function ObsidianView(props: {
 	onSave: () => void;
 	onClear: () => void;
 	onSyncNow: () => void;
+	onRecapOnDone: (on: boolean) => void;
 	busy: boolean;
 	error: string | null;
 }) {
@@ -103,6 +106,23 @@ export function ObsidianView(props: {
 					Use {status.suggested}
 				</button>
 			)}
+
+			<label className="flex items-start gap-2 text-sm" data-testid="obsidian-recap-on-done">
+				<input
+					type="checkbox"
+					className="mt-1 size-4 shrink-0"
+					data-testid="obsidian-recap-on-done-input"
+					checked={status?.recapOnDone !== false}
+					disabled={busy || !status}
+					onChange={(e) => props.onRecapOnDone(e.target.checked)}
+				/>
+				<span className="flex flex-col gap-0.5">
+					<span>Write the recap when I tick a lesson done</span>
+					<span className="text-xs text-muted-foreground">
+						Ticking a lesson done writes its session recap into this vault, the same note the Recap button writes. A recap that is already up to date is left alone. Off means recaps are written only when you press Recap.
+					</span>
+				</span>
+			</label>
 
 			{props.error && (
 				<p role="alert" className="text-xs text-red-500" data-testid="obsidian-error">
@@ -159,14 +179,15 @@ export function ObsidianSection() {
 		return () => clearInterval(t);
 	}, [refresh]);
 
-	async function save(vaultPath: string) {
+	/** The section is saved whole, so the folder and the switch always travel together. */
+	async function save(vaultPath: string, recapOnDone: boolean = status?.recapOnDone !== false) {
 		setBusy(true);
 		setError(null);
 		try {
 			const res = await fetch("/api/settings/obsidian", {
 				method: "PUT",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify(vaultPath.trim() === "" ? {} : { vaultPath: vaultPath.trim() }),
+				body: JSON.stringify({ ...(vaultPath.trim() === "" ? {} : { vaultPath: vaultPath.trim() }), recapOnDone }),
 			});
 			if (!res.ok) {
 				const reply = (await res.json().catch(() => ({}))) as { error?: string };
@@ -207,6 +228,7 @@ export function ObsidianSection() {
 			onSave={() => void save(draft)}
 			onClear={() => void save("")}
 			onSyncNow={() => void syncNow()}
+			onRecapOnDone={(on) => void save(status?.vaultPath ?? "", on)}
 			busy={busy}
 			error={error}
 		/>

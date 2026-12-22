@@ -41,7 +41,7 @@ That's the last setup step.
 
    The first time (and again after each update of the app) it spends a few minutes building the app. After that it starts in seconds.
 3. When it says **Phone access is ON**, it prints two links:
-   - the **phone link**, `https://<your-mac>.<something>.ts.net/capture`;
+   - the **phone link**, `https://<your-mac>.<something>.ts.net:4443/capture` (note the `:4443`: phone access has its own private port, so it never gets in the way of another app that uses the normal address);
    - a **link for this Mac**, `http://127.0.0.1:47616`.
 4. Leave that Terminal window open. The Mac stays awake while it runs. Keep the Mac plugged in and the lid open (a closed laptop lid still puts it to sleep).
 
@@ -71,9 +71,11 @@ Setting up your models is a Mac job, so the phone says so instead of opening set
 
 Click the Terminal window and press **Ctrl+C**. That switches off the phone link, stops the app, and lets the Mac sleep again. Now you can open the desktop app as usual.
 
+Only phone access's own port (4443) is switched off. Anything else Tailscale shares from the Mac, on its normal address or any other port, is left alone.
+
 ## Is it safe?
 
-- **Only your devices can reach it.** The app is shared with *Tailscale Serve*, which works only inside your tailnet. The command never uses *Funnel*, which would put it on the public internet, and it refuses to start if Funnel is already on. The app itself has no password, so the tailnet is the lock: **don't invite other people to your tailnet, and don't share devices that are signed in to it.**
+- **Only your devices can reach it.** The app is shared with *Tailscale Serve*, which works only inside your tailnet. The command never uses *Funnel*, which would put it on the public internet, and it refuses to start if Funnel is on for phone access's own port (4443). If another app on the Mac has Funnel on for a different port, phone access starts anyway and prints one line saying that port is public and LearnHarness is not on it. The app itself has no password, so the tailnet is the lock: **don't invite other people to your tailnet, and don't share devices that are signed in to it.**
 - **Nothing is open on your home network either.** The app listens on the Mac itself only (`127.0.0.1`), never on the wider network.
 - **Captures are text only.** There's no way to attach a photo or file, deliberately. The box reminds you: **no patient identifiers** — no names, hospital numbers or dates of birth. Write the clinical question, not the patient.
 - **Your data stays on your Mac.** The phone is only a screen. Models still run on your ChatGPT Plus plan, with no extra cost, and Tailscale's free personal plan is enough.
@@ -89,8 +91,11 @@ Asking Expert AI (the Chrome extension), the Anki review panel, importing PDFs a
 | "The LearnHarness desktop app is open" | Quit the desktop app (LearnHarness → Quit) and run the command again. |
 | "Phone access is already running" or "Port … is already in use" | It's on in another Terminal window. Use that one, or press Ctrl+C there first. If you're sure nothing is running, delete the file `pocket.lock` in the data folder (`~/Library/Application Support/LearnHarness/data`). |
 | "Tailscale isn't installed" or "isn't signed in" | Redo step 1 on the Mac, and make sure the menu-bar icon says you're connected. |
-| "Funnel is on" | Run `tailscale funnel reset` in Terminal, then run the command again. |
+| "Funnel is on for port 4443" | Pick another port with `npm run pocket -- --share-port 8443`, or, if port 4443 is yours to turn off, run `tailscale funnel --https=4443 off` (that port only), then run the command again. |
+| "already sharing something else on port 4443" | Something else is shared on that port. Pick another port with `--share-port`, or, if it's yours to turn off, run `tailscale serve --https=4443 off` (that port only). Never use a `reset` command for this: it switches off everything Tailscale shares from the Mac, including other apps. |
 | Phone says it can't connect | Check the Tailscale app on the phone is on, the phone is signed in to the **same account**, and the Terminal window on the Mac is still running. |
 | The desktop app says "Phone access is on" | Phone access is running. Stop it with Ctrl+C in its Terminal window, then open the app. |
 
 Want the app on the Mac only, with no phone link? Run `npm run pocket -- --no-tailscale`.
+
+Want a different private port than 4443? Run `npm run pocket -- --share-port <number>`. The phone link then ends in that number.

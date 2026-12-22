@@ -13,12 +13,14 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	BIND_HOST,
 	DEFAULT_POCKET_PORT,
+	DEFAULT_SHARE_PORT,
 	PocketError,
 	desktopUserDataDir,
 	dropRepoCopies,
 	inspectServeConfig,
 	parseArgs,
 	phoneLink,
+	serveOffArgs,
 	serverEnv,
 	startPocket,
 } from "../scripts/pocket.mjs";
@@ -106,15 +108,32 @@ describe("pocket launcher: bind address", () => {
 		assert.throws(() => parseArgs(["--port"]), PocketError);
 	});
 
-	it("shares the app only on the tailnet, with Serve (never Funnel), and prints the phone link", async () => {
+	it("shares the app only on the tailnet, on its own port 4443, with Serve (never Funnel), and prints the phone link with the port", async () => {
 		const { deps, calls } = fakeDeps();
 		const pocket = await startPocket(opts(), deps);
-		assert.deepEqual(calls.tailscale.at(-1), ["serve", "--bg", "--https=443", `http://127.0.0.1:${DEFAULT_POCKET_PORT}`]);
+		assert.equal(DEFAULT_SHARE_PORT, 4443);
+		assert.deepEqual(calls.tailscale.at(-1), ["serve", "--bg", "--https=4443", `http://127.0.0.1:${DEFAULT_POCKET_PORT}`]);
 		assert.ok(!calls.tailscale.some((a) => a.includes("funnel")), "funnel is never called");
-		assert.equal(pocket.link, "https://mac.tail1234.ts.net/capture");
-		assert.ok(calls.logs.some((l) => l.includes("https://mac.tail1234.ts.net/capture")));
-		assert.equal(phoneLink("a.b.ts.net."), "https://a.b.ts.net/capture");
+		assert.equal(pocket.link, "https://mac.tail1234.ts.net:4443/capture");
+		assert.ok(calls.logs.some((l) => l.includes("https://mac.tail1234.ts.net:4443/capture")));
+		assert.equal(phoneLink("a.b.ts.net."), "https://a.b.ts.net:4443/capture");
+		assert.equal(phoneLink("a.b.ts.net.", 8443), "https://a.b.ts.net:8443/capture");
+		assert.equal(phoneLink("a.b.ts.net.", 443), "https://a.b.ts.net/capture");
 		await pocket.stop();
+	});
+
+	it("--share-port picks another tailnet port, used for the serve call, the link and the stop", async () => {
+		assert.equal(parseArgs([]).sharePort, 4443);
+		assert.equal(parseArgs(["--share-port", "8443"]).sharePort, 8443);
+		assert.throws(() => parseArgs(["--share-port", "0"]), PocketError);
+		assert.throws(() => parseArgs(["--share-port", "70000"]), PocketError);
+		assert.throws(() => parseArgs(["--share-port"]), PocketError);
+		const { deps, calls } = fakeDeps();
+		const pocket = await startPocket(opts({ sharePort: 8443 }), deps);
+		assert.deepEqual(calls.tailscale.at(-1), ["serve", "--bg", "--https=8443", `http://127.0.0.1:${DEFAULT_POCKET_PORT}`]);
+		assert.equal(pocket.link, "https://mac.tail1234.ts.net:8443/capture");
+		await pocket.stop();
+		assert.deepEqual(calls.tailscale.at(-1), ["serve", "--https=8443", "--set-path=/", "off"]);
 	});
 
 	it("keeps the Mac awake while running and undoes everything on stop", async () => {
@@ -124,7 +143,7 @@ describe("pocket launcher: bind address", () => {
 		assert.deepEqual(awake.args, ["-i", "-s", "-w", String(process.pid)]);
 		assert.ok(fs.existsSync(lock.lockPath(dataDir)));
 		await pocket.stop();
-		assert.deepEqual(calls.tailscale.at(-1), ["serve", "--https=443", `http://127.0.0.1:${DEFAULT_POCKET_PORT}`, "off"]);
+		assert.deepEqual(calls.tailscale.at(-1), ["serve", "--https=4443", "--set-path=/", "off"]);
 		assert.ok(calls.kills.includes("caffeinate:SIGTERM") && calls.kills.includes("/fake/node:SIGTERM"));
 		assert.ok(!fs.existsSync(lock.lockPath(dataDir)), "lock released");
 	});
@@ -176,15 +195,9 @@ describe("pocket launcher: refusals", () => {
 		assert.equal(calls.spawns.length, 0);
 	});
 
-	it("refuses when Tailscale is missing, signed out, or Funnel is on", async () => {
+	it("refuses when Tailscale is missing or signed out", async () => {
 		await refusal(startPocket(opts(), fakeDeps({ tailscale: async () => ({ code: "ENOENT", stdout: "", stderr: "" }) }).deps), /isn't installed/);
 		await refusal(startPocket(opts(), fakeDeps({ tailscale: async () => ({ code: 1, stdout: JSON.stringify({ BackendState: "NeedsLogin" }), stderr: "" }) }).deps), /isn't signed in/);
-		const funnel = JSON.stringify({ AllowFunnel: { "mac.tail1234.ts.net:443": true } });
-		const { deps, calls } = fakeDeps({
-			tailscale: async (args: string[]) => ({ code: 0, stdout: args[0] === "status" ? TAILSCALE_OK : funnel, stderr: "" }),
-		});
-		await refusal(startPocket(opts(), deps), /Funnel is on/);
-		assert.equal(calls.spawns.length, 0);
 	});
 
 	it("undoes the lock when the server never comes up", async () => {
@@ -215,17 +228,140 @@ describe("pocket launcher: build and data folder", () => {
 	});
 });
 
+function fakeDepsWithServe(config: object) {
+	const made = fakeDeps();
+	const base = made.deps.tailscale;
+	made.deps.tailscale = async (args: string[]) => {
+		if (args[0] === "serve" && args[1] === "status") {
+			made.calls.tailscale.push(args);
+			return { code: 0, stdout: JSON.stringify(config), stderr: "" };
+		}
+		return base(args);
+	};
+	return made;
+}
+const MAC = "mac.tail1234.ts.net";
+const OURS = `http://127.0.0.1:${DEFAULT_POCKET_PORT}`;
+/** The other app's setup: port 443 serves only /mcp, with Funnel on. */
+const CONNECTOR_ON_443 = {
+	TCP: { "443": { HTTPS: true } },
+	Web: { [`${MAC}:443`]: { Handlers: { "/mcp": { Proxy: "http://127.0.0.1:8787" } } } },
+	AllowFunnel: { [`${MAC}:443`]: true },
+};
+const RESET_ADVICE = /(?:serve|funnel) reset/;
+
+describe("pocket launcher: its own port, next to another app", () => {
+	it("starts when Funnel is on for another port, and says plainly that LearnHarness is not on it", async () => {
+		const { deps, calls } = fakeDepsWithServe(CONNECTOR_ON_443);
+		const pocket = await startPocket(opts(), deps);
+		assert.deepEqual(calls.tailscale.at(-1), ["serve", "--bg", "--https=4443", OURS]);
+		const note = calls.logs.filter((l) => /public/.test(l));
+		assert.equal(note.length, 1, "exactly one plain line");
+		assert.match(note[0]!, /port 443 on this Mac is public.*LearnHarness is not on it/);
+		await pocket.stop();
+	});
+
+	it("refuses when Funnel is on for its own port, and starts nothing", async () => {
+		const funnel = { ...CONNECTOR_ON_443, AllowFunnel: { [`${MAC}:4443`]: true } };
+		const { deps, calls } = fakeDepsWithServe(funnel);
+		await refusal(startPocket(opts(), deps), /Funnel is on for port 4443/);
+		assert.equal(calls.spawns.length, 0);
+		assert.ok(!calls.tailscale.some((a) => a[0] === "serve" && a.includes("--bg")), "nothing was shared");
+		// Funnel off (false) on its own port is not Funnel.
+		const off = fakeDepsWithServe({ AllowFunnel: { [`${MAC}:4443`]: false } });
+		await (await startPocket(opts(), off.deps)).stop();
+	});
+
+	it("refuses when Funnel is on for a port chosen with --share-port", async () => {
+		const { deps } = fakeDepsWithServe({ AllowFunnel: { [`${MAC}:8443`]: true } });
+		await refusal(startPocket(opts({ sharePort: 8443 }), deps), /Funnel is on for port 8443/);
+	});
+
+	it("adopts the entry already on its port when it is exactly this app at \"/\", and removes it on stop", async () => {
+		const mine = { TCP: { "4443": { HTTPS: true } }, Web: { [`${MAC}:4443`]: { Handlers: { "/": { Proxy: OURS } } } } };
+		const { deps, calls } = fakeDepsWithServe({ ...CONNECTOR_ON_443, TCP: { ...CONNECTOR_ON_443.TCP, ...mine.TCP }, Web: { ...CONNECTOR_ON_443.Web, ...mine.Web } });
+		const pocket = await startPocket(opts(), deps);
+		assert.ok(!calls.tailscale.some((a) => a.includes("--bg")), "an adopted entry is not set up again");
+		assert.equal(pocket.link, "https://mac.tail1234.ts.net:4443/capture");
+		assert.ok(calls.logs.some((l) => /already shares this app privately/.test(l)));
+		await pocket.stop();
+		assert.deepEqual(calls.tailscale.at(-1), ["serve", "--https=4443", "--set-path=/", "off"]);
+	});
+
+	it("refuses when its port serves something else, naming the port and the other-port option", async () => {
+		const other = { Web: { [`${MAC}:4443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } };
+		const { deps, calls } = fakeDepsWithServe(other);
+		await assert.rejects(startPocket(opts(), deps), (e: Error) => e instanceof PocketError && /port 4443/.test(e.message) && /--share-port/.test(e.message));
+		assert.equal(calls.spawns.length, 0);
+		// Our own target plus anything else on that port is not "exactly ours" either.
+		const extra = { Web: { [`${MAC}:4443`]: { Handlers: { "/": { Proxy: OURS }, "/x": { Proxy: "http://127.0.0.1:3000" } } } } };
+		await refusal(startPocket(opts(), fakeDepsWithServe(extra).deps), /something else on port 4443/);
+		// Our own target mounted at another path, or plain TCP forwarding, is something else too.
+		const elsewhere = { Web: { [`${MAC}:4443`]: { Handlers: { "/other": { Proxy: OURS } } } } };
+		await refusal(startPocket(opts(), fakeDepsWithServe(elsewhere).deps), /something else on port 4443/);
+		const tcp = { TCP: { "4443": { TCPForward: "127.0.0.1:22" } } };
+		await refusal(startPocket(opts(), fakeDepsWithServe(tcp).deps), /something else on port 4443/);
+	});
+
+	it("something on 443 alone is never a conflict, and stop touches only its own port", async () => {
+		const { deps, calls } = fakeDepsWithServe(CONNECTOR_ON_443);
+		const pocket = await startPocket(opts(), deps);
+		await pocket.stop();
+		const writes = calls.tailscale.filter((a) => a[0] === "serve" && a[1] !== "status");
+		assert.equal(writes.length, 2, "one serve on, one serve off");
+		for (const args of writes) {
+			assert.ok(args.includes("--https=4443"), `only port 4443: ${args.join(" ")}`);
+			assert.ok(!args.some((a) => /443$/.test(a) && a !== "--https=4443"), "never 443");
+			assert.ok(!args.includes("reset") && !args.includes("clear") && !args.includes("funnel"));
+		}
+		assert.deepEqual(serveOffArgs(4443), ["serve", "--https=4443", "--set-path=/", "off"]);
+	});
+
+	it("no message, refusal or log line suggests a reset", async () => {
+		const messages: string[] = [];
+		const configs = [
+			CONNECTOR_ON_443,
+			{ AllowFunnel: { [`${MAC}:4443`]: true } },
+			{ Web: { [`${MAC}:4443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } },
+		];
+		for (const config of configs) {
+			const { deps, calls } = fakeDepsWithServe(config);
+			try {
+				await (await startPocket(opts(), deps)).stop();
+			} catch (err) {
+				messages.push((err as Error).message);
+			}
+			messages.push(...calls.logs);
+		}
+		assert.ok(messages.length >= 3);
+		for (const m of messages) assert.doesNotMatch(m, RESET_ADVICE, m);
+		const source = fs.readFileSync(path.join(import.meta.dirname, "..", "scripts", "pocket.mjs"), "utf8");
+		// The only mentions of a reset in the launcher are the warning comment that forbids it.
+		const mentions = source.split("\n").filter((l) => RESET_ADVICE.test(l));
+		assert.ok(mentions.every((l) => l.trimStart().startsWith("*")), mentions.join("\n"));
+	});
+});
+
 describe("Tailscale serve status", () => {
 	const target = "http://127.0.0.1:47616";
-	it("spots Funnel and a conflicting Serve, ignores our own", () => {
-		assert.equal(inspectServeConfig("{}", "m.ts.net", target).funnel, false);
-		assert.equal(inspectServeConfig('{"AllowFunnel":{"m.ts.net:443":true}}', "m.ts.net", target).funnel, true);
-		assert.equal(inspectServeConfig('{"AllowFunnel":{"m.ts.net:443":false}}', "m.ts.net", target).funnel, false);
-		const other = '{"Web":{"m.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3000"}}}}}';
-		assert.equal(inspectServeConfig(other, "m.ts.net", target).conflict, true);
-		const ours = `{"Web":{"m.ts.net:443":{"Handlers":{"/":{"Proxy":"${target}"}}}}}`;
-		assert.equal(inspectServeConfig(ours, "m.ts.net", target).conflict, false);
-		assert.deepEqual(inspectServeConfig("not json", "m.ts.net", target), { funnel: false, conflict: false });
+	it("looks only at its own port: Funnel there, a different entry there, or our own entry to adopt", () => {
+		const free = inspectServeConfig("{}", "m.ts.net", target, 4443);
+		assert.deepEqual(free, { funnel: false, otherFunnelPorts: [], conflict: false, adopt: false });
+		assert.equal(inspectServeConfig('{"AllowFunnel":{"m.ts.net:4443":true}}', "m.ts.net", target, 4443).funnel, true);
+		assert.equal(inspectServeConfig('{"AllowFunnel":{"m.ts.net:4443":false}}', "m.ts.net", target, 4443).funnel, false);
+		const elsewhere = inspectServeConfig('{"AllowFunnel":{"m.ts.net:443":true,"m.ts.net:8443":true}}', "m.ts.net", target, 4443);
+		assert.equal(elsewhere.funnel, false);
+		assert.deepEqual(elsewhere.otherFunnelPorts, ["443", "8443"]);
+		const other443 = '{"Web":{"m.ts.net:443":{"Handlers":{"/mcp":{"Proxy":"http://127.0.0.1:8787"}}}}}';
+		assert.equal(inspectServeConfig(other443, "m.ts.net", target, 4443).conflict, false, "443 is not our port");
+		const other = '{"Web":{"m.ts.net:4443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3000"}}}}}';
+		assert.equal(inspectServeConfig(other, "m.ts.net", target, 4443).conflict, true);
+		const ours = `{"Web":{"m.ts.net:4443":{"Handlers":{"/":{"Proxy":"${target}"}}}}}`;
+		const adopted = inspectServeConfig(ours, "m.ts.net", target, 4443);
+		assert.equal(adopted.conflict, false);
+		assert.equal(adopted.adopt, true);
+		assert.equal(inspectServeConfig(ours, "m.ts.net", target, 8443).adopt, false, "a different port is a different question");
+		assert.deepEqual(inspectServeConfig("not json", "m.ts.net", target, 4443), { funnel: false, otherFunnelPorts: [], conflict: false, adopt: false });
 	});
 });
 

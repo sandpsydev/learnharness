@@ -154,7 +154,8 @@ export function accumulateJobUsage(
  *
  *  2. The background runner (src/agent/subagents/runner.ts) runs the kind's
  *     sub-agent loop — isolated context, modelFor(role), the
- *     verify-never-one-shot doctrine (looked-at SVGs, sourced briefs) — tracking a live activity line in the job record.
+ *     verify-never-one-shot doctrine (looked-at SVGs, sourced briefs) —
+ *     tracking a live activity line in the job record.
  *     ONE central client poll of GET /api/jobs?chatId=… (in Chat) drives every
  *     job surface: the transcript dispatch cards (live activity by
  *     toolCallId, quiet one-liner after worker completion), the sub-agents sidebar

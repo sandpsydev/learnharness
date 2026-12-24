@@ -319,7 +319,7 @@ export interface ChatListItem extends ChatSummary {
  * "visual", …). Workers add renderers there — chat.tsx is off-limits
  * to artifact work. Renderer receives the raw tool part; it typically renders
  * an activity card while state is input-available (poll /api/jobs) and the
- * artifact (iframe / svg) when output-available.
+ * artifact (svg / picture) when output-available.
  */
 export interface ArtifactPartProps {
 	part: {

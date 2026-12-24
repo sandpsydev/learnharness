@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import type { ModelsSettings, ModelSlotName } from "../src/core/settings.ts";
-import type { NativeSubscriptionSnapshot } from "../src/core/contracts/subscriptions.ts";
 
 // Every app import follows isolation. No installed credentials, ambient keys,
 // OAuth, or provider requests: subscription state comes from synthetic IPC.
@@ -21,29 +20,30 @@ process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
 Object.defineProperty(process, "connected", { configurable: true, value: true });
 
 const { piModels, piEngineForSpec } = await import("../src/agent/models.ts");
-const { refreshSubscriptionModels } = await import("../src/agent/subscription-bridge.ts");
-const { modelCatalog, validateModelsSettings } = await import("../src/server/model-catalog.ts");
+const { modelCatalog, refreshConnectionCatalog, validateModelsSettings } = await import("../src/server/model-catalog.ts");
 const { readSettings: readSettingsRecord, writeSettings: writeSettingsRecord } = await import("../src/store/settings.ts");
 const { PUT } = await import("../app/api/settings/[section]/route.ts");
 const { clampThinkingLevel, normalizeContext } = await import("@earendil-works/pi-ai");
-const native = piModels().getModels("github-copilot")[0]!;
-const copilot = { provider: "github-copilot-subscription", id: native.id };
+const native = piModels().getModels("openai").find((model) => model.api === "openai-responses" && model.reasoning)!;
+const signedIn = { provider: "chatgpt", id: native.id };
 const replacement = { provider: "openrouter", id: "z-ai/glm-5.3-flash" };
 const slots: ModelSlotName[] = ["strong", "cheap", "vision"];
-const initial: ModelsSettings = Object.fromEntries(slots.map((slot) => [slot, { model: copilot, thinkingLevel: "high" }]));
+const initial: ModelsSettings = Object.fromEntries(slots.map((slot) => [slot, { model: signedIn, thinkingLevel: "high" }]));
 let connected = false, revision = 0, leases = 0;
-function snapshot(): NativeSubscriptionSnapshot {
+function snapshot() {
 	return {
-		statuses: [{ providerId: "github-copilot", available: true, connected, pending: false, allowBackgroundUse: true, connectionId: connected ? "fixture-connection" : null, epoch: revision, authorityRevision: revision, revision }],
-		models: { "github-copilot": connected ? [native] : [] },
+		epoch: revision, authorityRevision: revision, revision,
+		status: { available: true, pending: false, allowBackgroundUse: true, activeId: connected ? "fixture-account" : null, accounts: connected ? [{ id: "fixture-account", email: "fixture@example.invalid", connected: true, planEnabled: true }] : [], error: null },
+		accountId: connected ? "fixture-account" : null,
+		models: connected ? [{ id: native.id, name: "Fixture model" }] : [],
 	};
 }
 Object.defineProperty(process, "send", { configurable: true, value: (message: { id: string; op: string }, callback?: () => void) => {
-	if (message.op !== "snapshot") { leases++; throw new Error("No credential lease expected"); }
-	queueMicrotask(() => (process.emit as (event: string, value: unknown) => boolean)("message", { channel: "lh:subscriptions", id: message.id, op: message.op, ok: true, value: snapshot() }));
+	if (message.op !== "models") { leases++; throw new Error("No credential lease expected"); }
+	queueMicrotask(() => (process.emit as (event: string, value: unknown) => boolean)("message", { channel: "lh:chatgpt", id: message.id, op: message.op, ok: true, value: snapshot() }));
 	callback?.(); return true;
 } });
-async function connection(value: boolean) { connected = value; revision++; await refreshSubscriptionModels(); }
+async function connection(value: boolean) { connected = value; revision++; await refreshConnectionCatalog("chatgpt"); }
 async function put(body: unknown) {
 	return PUT(new Request("http://localhost/api/settings/models", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ section: "models" }) });
 }
@@ -69,7 +69,7 @@ for (const slot of slots) test(`${slot} can be replaced while the other disconne
 	assert.deepEqual(stored.general, { autoUpdate: false });
 	assert.deepEqual(stored.graph, { rendering: false });
 	assert.deepEqual((await response.json()).settings, stored);
-	assert(!modelCatalog().models.some((model) => model.provider === copilot.provider), "saving stale pins must not make them available choices");
+	assert(!modelCatalog().models.some((model) => model.provider === signedIn.provider), "saving stale pins must not make them available choices");
 });
 
 test("all three slots can be repaired successively without reconnecting", async () => {
@@ -82,13 +82,13 @@ test("all three slots can be repaired successively without reconnecting", async 
 
 test("thinking preferences on unchanged disconnected models can be changed, removed, and restored", async () => {
 	for (const thinkingLevel of ["max", undefined, "minimal"] as const) {
-		const strong = { model: copilot, ...(thinkingLevel ? { thinkingLevel } : {}) };
+		const strong = { model: signedIn, ...(thinkingLevel ? { thinkingLevel } : {}) };
 		const response = await put({ ...initial, strong });
 		assert.equal(response.status, 200);
 		assert.deepEqual(readSettingsRecord()!.models?.strong, strong);
 	}
 	await connection(true);
-	const engine = piEngineForSpec({ ...copilot, thinkingLevel: "minimal" }, false);
+	const engine = piEngineForSpec({ ...signedIn, thinkingLevel: "minimal" }, false);
 	assert.equal(engine.level, clampThinkingLevel(native, "minimal"), "reconnected runtime clamps the saved preference");
 	assert.equal((await put(readSettingsRecord()!.models)).status, 200);
 	assert.equal(readSettingsRecord()!.models?.strong?.thinkingLevel, engine.level, "known metadata still clamps on write");
@@ -96,9 +96,9 @@ test("thinking preferences on unchanged disconnected models can be changed, remo
 
 test("introduced or replaced unknown models still reject, without writing any section", async () => {
 	for (const model of [
-		{ provider: copilot.provider, id: "fixture-not-in-catalog" },
-		{ provider: "xai-subscription", id: copilot.id },
-		{ provider: "fixture-unknown-provider", id: copilot.id },
+		{ provider: signedIn.provider, id: "fixture-not-in-catalog" },
+		{ provider: "xai-subscription", id: signedIn.id },
+		{ provider: "fixture-unknown-provider", id: signedIn.id },
 		{ provider: replacement.provider, id: "fixture-not-in-catalog" },
 	]) {
 		const before = readSettingsRecord();
@@ -131,9 +131,9 @@ test("slot removal still replaces the whole section, including clearing all slot
 
 test("unchanged model identity does not bypass body shape validation", async () => {
 	for (const body of [
-		{ ...initial, strong: { model: copilot, thinkingLevel: 7 } },
+		{ ...initial, strong: { model: signedIn, thinkingLevel: 7 } },
 		{ ...initial, strong: { thinkingLevel: "high" } },
-		{ ...initial, strong: { model: { provider: copilot.provider } } },
+		{ ...initial, strong: { model: { provider: signedIn.provider } } },
 	]) assert.equal((await put(body)).status, 400);
 	assert.deepEqual(readSettingsRecord()!.models, initial);
 });
@@ -145,14 +145,14 @@ test("standalone catalog validation stays strict without a stored section", () =
 
 test("retained selections remain unavailable at runtime, with no API-key fallback or credential lease", async () => {
 	await connection(true);
-	const engine = piEngineForSpec(copilot, false);
+	const engine = piEngineForSpec(signedIn, false);
 	await connection(false);
 	assert.equal((await put({ ...initial, cheap: { model: replacement } })).status, 200);
-	assert.throws(() => piEngineForSpec(copilot, false), /catalog has no model/);
+	assert.throws(() => piEngineForSpec(signedIn, false), /catalog has no model/);
 	let requests = 0;
 	const before = leases;
-	const key = process.env.COPILOT_GITHUB_TOKEN;
-	process.env.COPILOT_GITHUB_TOKEN = "fixture-must-not-be-used";
+	const key = process.env.OPENAI_API_KEY;
+	process.env.OPENAI_API_KEY = "sk-fixture-must-not-be-used";
 	try {
 		const result = await engine.streamFn(engine.model, normalizeContext({ messages: [] }), { fetch: async () => { requests++; throw new Error("Must not dispatch"); } }).result();
 		assert.equal(result.stopReason, "error");
@@ -160,6 +160,6 @@ test("retained selections remain unavailable at runtime, with no API-key fallbac
 		assert.equal(requests, 0);
 		assert.equal(leases, before);
 	} finally {
-		if (key === undefined) delete process.env.COPILOT_GITHUB_TOKEN; else process.env.COPILOT_GITHUB_TOKEN = key;
+		if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key;
 	}
 });

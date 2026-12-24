@@ -28,7 +28,7 @@ export interface SessionState {
 }
 export type Request =
   | { type: "state" } | { type: "queue" } | { type: "config" }
-  | { type: "save-config"; config: Config } | { type: "ping" }
+  | { type: "save-config"; config: Config } | { type: "ping" } | { type: "resume" }
   | { type: "ask"; id?: string } | { type: "manual"; id: string }
   | { type: "release" } | { type: "copy"; text: string }
   | { type: "answer"; answer: Answer; next: boolean; requestId?: string }

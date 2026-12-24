@@ -11,9 +11,10 @@ function say(text: string) { element("notice").textContent = text; }
 function stateView(state: SessionState, restoreDraft = false) {
   active = state.active;
   element("active").hidden = !active;
+  element("resume").hidden = !state.automaticPaused;
   element("phase").textContent = active ? `${active.item.chatTitle}: ${describePhase(active.phase)}` : "";
   element("prompt").textContent = active?.item.prompt ?? "";
-  if (state.automaticPaused) say(`Automatic Expert AI paused. ${state.automaticPaused} After fixing it, save extension settings with automatic mode on to resume. Manual controls remain available.`);
+  if (state.automaticPaused) say(`Automatic Expert AI paused. ${state.automaticPaused} After fixing it, click Resume automatic asking. Manual controls remain available.`);
   else if (state.notice) say(state.notice);
   if (restoreDraft && state.recovery?.kind === "answer") {
     const { answer } = state.recovery;
@@ -79,6 +80,7 @@ async function sendAnswer(next: boolean) {
   element<HTMLFormElement>("answer-form").reset();
 }
 element("refresh").addEventListener("click", () => void run(async () => {}));
+element("resume").addEventListener("click", () => void run(async () => { await request({ type: "resume" }); }));
 element("settings").addEventListener("click", () => void chrome.runtime.openOptionsPage());
 element("copy-prompt").addEventListener("click", () => { if (active) void request({ type: "copy", text: active.item.prompt }).then(() => say("Prompt copied."), (error) => say(errorMessage(error))); });
 element("release").addEventListener("click", () => void run(async () => { await request({ type: "release" }); element<HTMLFormElement>("answer-form").reset(); }));

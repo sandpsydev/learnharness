@@ -827,7 +827,10 @@ export class SessionModel {
 			return true;
 		} catch (err) {
 			const failedOpening = input.type === "text" && onAccepted !== undefined && !accepted;
-			if (failedOpening) {
+			if (input.type === "text" && !accepted) {
+				// An unconfirmed typed message must not keep looking sent: the next
+				// successful send would replace the tail with the record and the
+				// text would vanish. The caller puts it back in the composer.
 				// The POST outlives stop(), including StrictMode's cleanup. Remove
 				// only its own failed optimistic bubble even if a newer request
 				// won; never touch canonical messages or another attempt's tail.
@@ -867,10 +870,12 @@ export class SessionModel {
 	 *  key) and the indicator's fold drops the line. A 409 means the turn
 	 *  settled mid-send (the race): fall back to the plain text send —
 	 *  the entry is dropped and send() pushes its own optimistic card.
+	 *  Resolves false when delivery was not confirmed: the caller gives the
+	 *  learner the text back.
 	 */
-	async steer(text: string): Promise<void> {
+	async steer(text: string): Promise<boolean> {
 		const t = text.trim();
-		if (!t) return;
+		if (!t) return true;
 		const id = `steer_${localId()}`;
 		this.steerQueueValue = [...this.steerQueueValue, { id, text: t }];
 		this.onChange?.();
@@ -880,11 +885,10 @@ export class SessionModel {
 		};
 		try {
 			const outcome = await this.postSteer(id, t);
-			if (outcome === "delivered") return; // parked or delivered — the stream lands the card
+			if (outcome === "delivered") return true; // parked or delivered — the stream lands the card
 			if (outcome === "settled") {
 				dropSteer();
-				await this.send({ type: "text", text: t }); // the settle race: plain send
-				return;
+				return await this.send({ type: "text", text: t }); // the settle race: plain send
 			}
 			dropSteer();
 			this.setError(outcome.error);
@@ -892,6 +896,7 @@ export class SessionModel {
 			dropSteer();
 			this.setError((err as Error).message);
 		}
+		return false;
 	}
 
 	/** The answer path (the dock): the answer IS the question call's tool

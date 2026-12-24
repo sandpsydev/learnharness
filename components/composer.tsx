@@ -5,6 +5,7 @@ import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Hint } from "@/components/ui/hint";
 import { PathInput } from "@/components/path-input";
+import { useUnsentText } from "@/components/unsent-text";
 
 /**
  * The chat composer — content row ONLY (the persistent rounded shell lives in
@@ -79,6 +80,7 @@ export function Composer({
 }) {
 	// A pasted screenshot that could not be attached: say why, above the input.
 	const [attachNotice, setAttachNotice] = useState("");
+	useUnsentText(value, onChange);
 	const act = () => {
 		const action = enterAction({ busy, canSend, nextProblem });
 		if (action === "stop") onStop();

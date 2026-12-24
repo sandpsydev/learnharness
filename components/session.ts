@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import type { ChatInput, LhMessage, QuestionAnswerData } from "@/src/core";
 import { SessionModel, type SessionState } from "@/components/session-core";
+import { countUserText, unsentText } from "@/components/unsent-text";
 
 export interface UseChatSessionOptions {
 	chatId: string;
@@ -102,9 +103,46 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		[model],
 	);
 
-	const send = useCallback((input: ChatInput, onAccepted?: () => void) => model.send(input, onAccepted), [model]);
+	// UNSENT TEXT COMES BACK: a typed message the server never confirmed goes
+	// back to the composer. If only the confirmation was lost, the message
+	// shows up in the record later: then the returned copy and the error
+	// banner go away. The opening prompt (onAccepted) has its own restore path.
+	const unsentRef = useRef<{ text: string; seen: number } | null>(null);
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			unsentText.clear();
+		};
+	}, []);
+	const deliver = useCallback(async (text: string, attempt: () => Promise<boolean>) => {
+		const seen = countUserText(model.getState().nativeMessages, text);
+		unsentRef.current = null;
+		const delivered = await attempt();
+		if (!delivered && mountedRef.current) {
+			unsentRef.current = { text, seen };
+			unsentText.giveBack(text);
+		}
+		return delivered;
+	}, [model]);
+	useEffect(() => {
+		const unsent = unsentRef.current;
+		if (!unsent || countUserText(state.nativeMessages, unsent.text) <= unsent.seen) return;
+		unsentRef.current = null;
+		unsentText.arrived(unsent.text);
+		model.clearError();
+	}, [state.nativeMessages, model]);
+
+	const send = useCallback(
+		(input: ChatInput, onAccepted?: () => void) =>
+			input.type === "text" && !onAccepted
+				? deliver(input.text, () => model.send(input))
+				: model.send(input, onAccepted),
+		[model, deliver],
+	);
 	const continueIfOwed = useCallback((record: readonly LhMessage[]) => void model.continueIfOwed(record), [model]);
-	const steer = useCallback((text: string) => void model.steer(text), [model]);
+	const steer = useCallback((text: string) => void deliver(text.trim(), () => model.steer(text)), [model, deliver]);
 	const submitAnswer = useCallback(
 		(tool: string, toolCallId: string, output: QuestionAnswerData, questionKey?: string) =>
 			void model.submitAnswer(tool, toolCallId, output, questionKey),

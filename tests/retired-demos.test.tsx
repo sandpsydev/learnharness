@@ -84,6 +84,7 @@ describe("an old session with an interactive demo", () => {
 		// No job in the feed: the old dispatch card would have spun on "Dispatched…" for ever.
 		const line = renderToStaticMarkup(<JobsContext.Provider value={[]}><Card part={call as never} /></JobsContext.Provider>);
 		assert.match(line, /Interactive demo/);
+		assert.match(line, /no longer available/, "a demo that never arrived must explain itself");
 		assert.match(line, /Made-up slider/);
 		assert.doesNotMatch(line, /Dispatched/);
 

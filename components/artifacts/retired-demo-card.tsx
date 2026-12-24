@@ -15,13 +15,15 @@ function titleOf(value: unknown): string {
 	return typeof title === "string" ? title.trim() : "";
 }
 
-/** The teacher's request for a demo. */
+/** The teacher's request for a demo. It says so itself, because a demo that
+ * never arrived has no second card to explain it. */
 export function RetiredDemoCallCard({ part }: ArtifactPartProps) {
 	const title = titleOf(part.input);
 	return (
 		<div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="retired-demo-call">
 			<span className="shrink-0 font-medium uppercase tracking-wide">Interactive demo</span>
-			<span className="truncate">{title || "requested"}</span>
+			{title && <span className="truncate">{title}</span>}
+			<span className="shrink-0">no longer available</span>
 		</div>
 	);
 }

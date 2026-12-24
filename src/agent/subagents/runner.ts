@@ -176,8 +176,11 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	/** The engine one job runs on: test override first (the old seam —
 	 *  tests swap scripted engines without touching deps), then the injected
 	 *  settings-resolved engineFor. undefined = the BYOK chain came up
-	 *  empty (owner, 2026-09-22) — runJob refuses below, honestly. */
-	function pickEngine(kind: JobKind): PiEngine | undefined {
+	 *  empty (owner, 2026-09-22) — runJob refuses below, honestly.
+	 *  A saved model can also be gone (a removed or disconnected sign-in):
+	 *  that comes back as the reason, so runJob ends the job with it instead
+	 *  of throwing where nothing listens and leaving it running for ever. */
+	function pickEngine(kind: JobKind): PiEngine | { unavailable: string } | undefined {
 		const testOverride: Record<string, { current?: PiEngine } | undefined> = {
 			researcher: researchModelOverride,
 			demoBuilder: demoModelOverride,
@@ -185,7 +188,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			pdfReader: pdfModelOverride,
 			figureFinder: figureModelOverride,
 		};
-		return testOverride[KIND_ROLE[kind]]?.current ?? deps.engineFor?.(KIND_ROLE[kind]);
+		try { return testOverride[KIND_ROLE[kind]]?.current ?? deps.engineFor?.(KIND_ROLE[kind]); }
+		catch (error) { return { unavailable: error instanceof Error ? error.message : String(error) }; }
 	}
 
 	const KIND_RUNNERS: Record<
@@ -259,6 +263,11 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			const envelope = modelsNotConfigured([tier]);
 			console.info(`[job ${jobId}] refused — ${JSON.stringify(envelope)}`);
 			await refuse(`${envelope.error} (missing: ${tier})`);
+			return;
+		}
+		if ("unavailable" in engine) {
+			console.info(`[job ${jobId}] refused — ${engine.unavailable}`);
+			await refuse(engine.unavailable);
 			return;
 		}
 		// Key presence (2026-09-25): the engine exists, but its provider's

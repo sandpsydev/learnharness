@@ -66,7 +66,6 @@ export type ModelRole =
 	| "prober"
 	| "teacher"
 	| "researcher"
-	| "demoBuilder"
 	| "visualMaker"
 	| "pdfReader"
 	/** Finds a real figure (lecture slide, Radiopaedia, open atlas) and checks it by looking (medical fork). */

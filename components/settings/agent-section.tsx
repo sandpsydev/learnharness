@@ -31,9 +31,9 @@
  * grays whole-row (a choice without a key would only BLOCK the other
  * engine's auto-activation).
  *
- * Tools — the owner's final list (2026-09-19): research, demo, visual, pdf.
+ * Tools: research, visual, pdf, figure.
  * Absent key = enabled in the schema; the UI writes explicit booleans for
- * all four (simpler to reason about, sanitize-equivalent).
+ * all of them (simpler to reason about, sanitize-equivalent).
  *
  * Prompts: GET /api/settings/prompts segments — THREE SECTIONS in the
  * owner's ruled order (2026-09-26 overhaul): Teacher first, Prober, then
@@ -80,7 +80,7 @@ import { NativeSubscriptionBackgroundAccess } from "./subscription-connections";
  *  with the resolved default (owner: the hint ALWAYS names the default). */
 const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
 	strong: { label: "Strong", roster: "The main model for your sessions" },
-	cheap: { label: "Cheap", roster: "The assistants that research, build demos, and grade your work" },
+	cheap: { label: "Cheap", roster: "The assistants that research and grade your work" },
 	vision: { label: "Vision", roster: "The assistants that draw, read PDFs and find real figures" },
 };
 
@@ -89,7 +89,7 @@ const SEARCH_ENGINES = ["tavily", "brave"] as const;
 
 /** The owner's final toggleable-tool list (confirm with the user before
  *  changing — the Teacher stream settled this 2026-09-19). */
-export const TOGGLE_TOOLS = ["research", "demo", "visual", "pdf", "figure"] as const;
+export const TOGGLE_TOOLS = ["research", "visual", "pdf", "figure"] as const;
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 

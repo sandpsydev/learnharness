@@ -1,8 +1,8 @@
 /**
  * THE ARTIFACT-UI ROUTE (owner, 2026-10-07): POST /api/chats/:id/artifact-ui
- * persists the learner's invert switch onto a demo/figure steer message
+ * persists the learner's invert switch onto a drawn-figure steer message
  * (details.ui.inverted) — the silent record-write route (no wake, no SSE).
- * The pure core (setSteerUiInverted) is pinned in tests/demos.test.tsx;
+ * The pure core (setSteerUiInverted) is pinned in tests/artifact-cards.test.tsx;
  * this file pins the ROUTE contract: 404 unknown chat, 400 for a bad body
  * or a non-artifact message id, and the record actually carrying the flag
  * after a write.
@@ -54,8 +54,8 @@ describe("POST /api/chats/:id/artifact-ui", () => {
 	it("400s a malformed body and a non-artifact message id", async () => {
 		const chat = createChat("Artifact UI guards");
 		const steer = buildSubagentSteerFn(
-			{ id: "jg", kind: "demo", toolCallId: "cg" },
-			{ title: "T", html: "<p>x</p>", tested: true },
+			{ id: "jg", kind: "visual", toolCallId: "cg" },
+			{ svg: "<svg/>" },
 		);
 		saveMessages(chat.id, [
 			{ id: "m1", role: "user", content: "hi" },
@@ -67,7 +67,7 @@ describe("POST /api/chats/:id/artifact-ui", () => {
 		assert.equal((await post(chat.id, { input: { messageId: "m1", inverted: "yes" } })).status, 400);
 	});
 
-	it("persists ui.inverted onto the demo steer and toggles it back", async () => {
+	it("persists ui.inverted onto the figure steer and toggles it back", async () => {
 		const chat = createChat("Artifact UI round trip");
 		const steer = buildSubagentSteerFn(
 			{ id: "jk", kind: "visual", toolCallId: "ck" },

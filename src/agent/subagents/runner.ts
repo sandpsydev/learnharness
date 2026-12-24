@@ -5,8 +5,6 @@ import {
 	buildSubagentSteer,
 	isSubagentFailure,
 	piUsageToStep,
-	type DemoResult,
-	type DemoToolInput,
 	type FigureResult,
 	type FigureToolInput,
 	type JobKind,
@@ -28,7 +26,6 @@ import * as path from "node:path";
 import type { ModelRole } from "../../../config.ts";
 import { ROLE_SLOT, modelsNotConfigured, type ModelSlotName, type ProviderKeyMissing } from "../../core/settings.ts";
 import type { ChatStore, JobStore } from "../../core/ports.ts";
-import { runDemoBuilder } from "./demo-builder.ts";
 import { failedResult, runFigureFinder, type FigureFinderEnv } from "./figure-finder.ts";
 import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
@@ -47,7 +44,7 @@ import { runVisualMaker } from "./visual-maker.ts";
  *     `deliver` without waiting. The worker's final outcome and pending
  *     delivery are saved together; the session owns delivery from then on.
  *
- *   On failure the result is the failure shape (empty html/svg + "FAILED: …"
+ *   On failure the result is the failure shape (empty svg + "FAILED: …"
  *   notes; research: failure brief) — and it STILL steers, because the
  *   teacher must learn the outcome. Failed delivery starts stay quietly
  *   pending and never rewrite the worker's computation outcome.
@@ -60,13 +57,12 @@ import { runVisualMaker } from "./visual-maker.ts";
  * runners, which read these at call time.)
  */
 export const researchModelOverride: { current?: PiEngine } = {};
-export const demoModelOverride: { current?: PiEngine } = {};
 export const visualModelOverride: { current?: PiEngine } = {};
 export const pdfModelOverride: { current?: PiEngine } = {};
 export const figureModelOverride: { current?: PiEngine } = {};
 
 /** The dispatch-time tool input (from src/agent/tools/jobs.ts schemas). */
-type JobToolInput = ResearchToolInput | DemoToolInput | VisualToolInput | PdfToolInput | FigureToolInput;
+type JobToolInput = ResearchToolInput | VisualToolInput | PdfToolInput | FigureToolInput;
 
 export interface JobRunnerDeps {
 	chatStore: ChatStore;
@@ -128,7 +124,6 @@ interface LoopContext {
  * engine each sub-agent kind runs — the engineFor injection key. */
 const KIND_ROLE: Record<JobKind, ModelRole> = {
 	research: "researcher",
-	demo: "demoBuilder",
 	visual: "visualMaker",
 	pdf: "pdfReader",
 	figure: "figureFinder",
@@ -180,7 +175,6 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	function pickEngine(kind: JobKind): PiEngine | undefined {
 		const testOverride: Record<string, { current?: PiEngine } | undefined> = {
 			researcher: researchModelOverride,
-			demoBuilder: demoModelOverride,
 			visualMaker: visualModelOverride,
 			pdfReader: pdfModelOverride,
 			figureFinder: figureModelOverride,
@@ -193,7 +187,6 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		(jobId: string, engine: PiEngine, input: JobToolInput | undefined, loop: LoopContext) => Promise<void>
 	> = {
 		research: (jobId, engine, input, loop) => runResearchJob(jobId, engine, input, loop),
-		demo: (jobId, engine, input, loop) => runDemoJob(jobId, engine, input, loop),
 		visual: (jobId, engine, input, loop) => runVisualJob(jobId, engine, input, loop),
 		pdf: (jobId, engine, input, loop) => runPdfJob(jobId, engine, input, loop),
 		figure: (jobId, engine, input, loop) => runFigureJob(jobId, engine, input, loop),
@@ -206,13 +199,20 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			return;
 		}
 		if (job.status !== "running") return; // already finished / re-run after crash recovery
-		const run = KIND_RUNNERS[job.kind];
-		if (!run) {
-			console.error(`[job ${jobId}] unknown kind: ${job.kind}`);
-			jobStore.updateJob(jobId, { status: "error", error: `unknown kind ${job.kind}`, activity: "failed" });
+		// An old session's demo job that was still running when the app was
+		// updated: nothing can build it now, so it ends instead of re-running.
+		if (job.kind === "demo") {
+			jobStore.updateJob(jobId, { status: "error", error: "interactive demos have been removed", activity: "failed" });
 			return;
 		}
-		const engine = pickEngine(job.kind);
+		const kind = job.kind;
+		const run = KIND_RUNNERS[kind];
+		if (!run) {
+			console.error(`[job ${jobId}] unknown kind: ${String(kind)}`);
+			jobStore.updateJob(jobId, { status: "error", error: `unknown kind ${String(kind)}`, activity: "failed" });
+			return;
+		}
+		const engine = pickEngine(kind);
 		// The per-need refusal guards (BYOK 2026-09-22 / provider-key
 		// interlude 2026-09-25): no engine for the kind's tier, or the
 		// resolved engine's provider key gone — both refuse through the SAME
@@ -225,27 +225,19 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
 			const resolved = resolveInput(job, input) as
 				| ResearchToolInput
-				| DemoToolInput
 				| VisualToolInput
 				| PdfToolInput
 				| FigureToolInput
 				| undefined;
 			const pdf = resolved as PdfToolInput | undefined;
-			const failure: ResearchResult | DemoResult | VisualResult | PdfResult | FigureResult =
+			const failure: ResearchResult | VisualResult | PdfResult | FigureResult =
 				job.kind === "research"
 					? { brief: `Research failed: ${reason}`, sources: [] }
-					: job.kind === "demo"
-						? {
-								title: typeof (resolved as DemoToolInput | undefined)?.title === "string" && (resolved as DemoToolInput).title.trim() ? (resolved as DemoToolInput).title : "Interactive demo",
-								html: "",
-								tested: true,
-								notes: `FAILED: ${reason}`,
-							}
-						: job.kind === "visual"
-							? { svg: "", notes: `FAILED: ${reason}` }
-							: job.kind === "figure"
-								? failedResult({ concept: typeof (resolved as FigureToolInput | undefined)?.concept === "string" ? (resolved as FigureToolInput).concept : "" }, reason)
-								: {
+					: job.kind === "visual"
+						? { svg: "", notes: `FAILED: ${reason}` }
+						: job.kind === "figure"
+							? failedResult({ concept: typeof (resolved as FigureToolInput | undefined)?.concept === "string" ? (resolved as FigureToolInput).concept : "" }, reason)
+							: {
 									path: typeof pdf?.path === "string" ? pdf.path : "",
 									question: typeof pdf?.question === "string" ? pdf.question : "",
 									brief: `PDF failed: ${reason}`,
@@ -255,7 +247,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			await finishJob(jobId, failure);
 		};
 		if (!engine) {
-			const tier = ROLE_SLOT[KIND_ROLE[job.kind]];
+			const tier = ROLE_SLOT[KIND_ROLE[kind]];
 			const envelope = modelsNotConfigured([tier]);
 			console.info(`[job ${jobId}] refused — ${JSON.stringify(envelope)}`);
 			await refuse(`${envelope.error} (missing: ${tier})`);
@@ -266,7 +258,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		// convention (the injected check reads the key store; absent in
 		// engine-injecting tests).
 		const keyRefusal =
-			deps.providerKeyMissing?.(engine.model.provider, ROLE_SLOT[KIND_ROLE[job.kind]]) ?? null;
+			deps.providerKeyMissing?.(engine.model.provider, ROLE_SLOT[KIND_ROLE[kind]]) ?? null;
 		if (keyRefusal) {
 			console.info(`[job ${jobId}] refused — ${JSON.stringify(keyRefusal)}`);
 			await refuse(keyRefusal.error);
@@ -314,7 +306,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 * Save the computation outcome and session delivery obligation together.
 	 * Worker liveness ends after cleanup, not after a lesson consumes the result.
 	 */
-	async function finishJob(jobId: string, result: ResearchResult | DemoResult | VisualResult | PdfResult | FigureResult): Promise<void> {
+	async function finishJob(jobId: string, result: ResearchResult | VisualResult | PdfResult | FigureResult): Promise<void> {
 		const job = jobStore.getJob(jobId);
 		if (!job) return;
 		// Aborted mid-run (abortJob flips the record before
@@ -417,44 +409,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		}
 	}
 
-	// ─── demo + visual ──────────────────────────────────────────────────────
-
-	async function runDemoJob(
-		jobId: string,
-		model: PiEngine | undefined,
-		passedInput: JobToolInput | undefined,
-		loop: LoopContext,
-	): Promise<void> {
-		const ctx = jobContext(jobId);
-		if (!ctx) return;
-		const { job } = ctx;
-
-		const input = (passedInput ?? resolveInput(job, passedInput)) as DemoToolInput | undefined;
-		const title = typeof input?.title === "string" && input.title.trim() ? input.title : "Interactive demo";
-		const brief = typeof input?.brief === "string" ? input.brief : "";
-
-		try {
-			jobStore.updateJob(jobId, { activity: "building demo" });
-			const result = await runDemoBuilder(
-				{ title, brief },
-				{
-					engine: model,
-					abortSignal: loop.abortSignal,
-					chatId: loop.chatId,
-					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
-				},
-			);
-			if (isDemoFailure(result) && stillRunning(jobId))
-				jobStore.updateJob(jobId, { error: result.notes ?? "demo build failed" });
-			await finishJob(jobId, result);
-		} catch (err) {
-			if (loop.abortSignal.aborted) return;
-			const reason = err instanceof Error ? err.message : String(err);
-			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
-			await finishJob(jobId, { title, html: "", tested: true, notes: `FAILED: ${reason}` });
-		}
-	}
+	// ─── visual ─────────────────────────────────────────────────────────────
 
 	async function runVisualJob(
 		jobId: string,
@@ -585,11 +540,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 // ─── module-level pure helpers ──────────────────────────────────────────────
 
-/** Failure shape (W6 brief): html === "" with "FAILED: …" notes. */
-function isDemoFailure(result: DemoResult): boolean {
-	return typeof result.html !== "string" || result.html.length === 0;
-}
-
+/** Failure shape (W6 brief): svg === "" with "FAILED: …" notes. */
 function isVisualFailure(result: VisualResult): boolean {
 	return typeof result.svg !== "string" || result.svg.length === 0;
 }

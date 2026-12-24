@@ -199,15 +199,14 @@ describe("sanitizeUserSettings", () => {
 	});
 
 	it("partial maps: booleans survive, non-boolean entries drop individually", () => {
-		const out = sanitizeUserSettings({ agent: { tools: { quiz: false, demo: true, visual: "x" } } });
+		const out = sanitizeUserSettings({ agent: { tools: { quiz: false, pdf: true, visual: "x" } } });
 		assert.ok(out);
-		assert.deepEqual(out.agent?.tools, { quiz: false, demo: true });
+		assert.deepEqual(out.agent?.tools, { quiz: false, pdf: true });
 	});
 
-	it("BACKGROUND_MODEL_ROLES matches the five background roles (practice trio deleted 2026-10-04)", () => {
+	it("BACKGROUND_MODEL_ROLES matches the four background roles (practice trio deleted 2026-10-04)", () => {
 		assert.deepEqual([...BACKGROUND_MODEL_ROLES], [
 			"researcher",
-			"demoBuilder",
 			"visualMaker",
 			"extractor",
 			"auditor",

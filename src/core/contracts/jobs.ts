@@ -12,12 +12,16 @@ import { newHandoffMessage } from "../native-messages.ts";
 
 // ─── Async sub-agent jobs (vision §2.5; plan.md Wave 0 protocol) ────────────
 
-export type JobKind = "research" | "demo" | "visual" | "pdf" | "figure";
+export type JobKind = "research" | "visual" | "pdf" | "figure";
+/** What a SAVED record may carry. Interactive demos were removed from the app,
+ *  but old sessions still hold demo jobs and demo results, and those records
+ *  must keep opening. Nothing creates a "demo" job any more. */
+export type RecordedJobKind = JobKind | "demo";
 export type JobStatus = "running" | "done" | "error";
 
 export interface JobRecord {
 	id: string;
-	kind: JobKind;
+	kind: RecordedJobKind;
 	chatId: string;
 	/** The tool part this job fulfills. */
 	toolCallId: string;
@@ -140,7 +144,7 @@ export function accumulateJobUsage(
  * THE ASYNC PROTOCOL — "ack now, steer later" (the pi sub-agents model,
  * vision §2.5):
  *
- *  1. Job tools (research / demo / visual / pdf / figure) are SERVER-EXECUTED. The model
+ *  1. Job tools (research / visual / pdf / figure) are SERVER-EXECUTED. The model
  *     calls one MID-TURN; execute creates the job record, fires the
  *     background runner, and resolves IMMEDIATELY with an acknowledgement
  *     ("dispatched — continue your turn"). The teacher's turn does NOT end
@@ -150,8 +154,7 @@ export function accumulateJobUsage(
  *
  *  2. The background runner (src/agent/subagents/runner.ts) runs the kind's
  *     sub-agent loop — isolated context, modelFor(role), the
- *     verify-never-one-shot doctrine (headless-tested demos, looked-at SVGs,
- *     sourced briefs) — tracking a live activity line in the job record.
+ *     verify-never-one-shot doctrine (looked-at SVGs, sourced briefs) — tracking a live activity line in the job record.
  *     ONE central client poll of GET /api/jobs?chatId=… (in Chat) drives every
  *     job surface: the transcript dispatch cards (live activity by
  *     toolCallId, quiet one-liner after worker completion), the sub-agents sidebar
@@ -198,17 +201,11 @@ export interface ResearchResult {
 	sources: { title: string; url: string }[];
 }
 
-export interface DemoToolInput {
-	title: string;
-	/** Precise brief: concept, parameters/interactions, visual style. */
-	brief: string;
-}
-
+/** The saved result of a retired interactive demo (see RecordedJobKind). */
 export interface DemoResult {
 	title: string;
-	/** Self-contained single-file HTML/JS document (sandboxed-iframe ready). */
+	/** The demo's single-file HTML document; empty when the build failed. */
 	html: string;
-	/** The builder sub-agent headlessly executed the demo before delivery. */
 	tested: true;
 	notes?: string;
 }
@@ -324,7 +321,7 @@ export interface FigureResult {
 /** Message metadata marking a sub-agent steer (contracts.ts §3). */
 export interface SubagentResultMeta {
 	jobId: string;
-	kind: JobKind;
+	kind: RecordedJobKind;
 	toolCallId: string;
 	/** Present only on an abort steer (2026-09 abort semantics): the
 	 * learner aborted the job (it lands as error "Aborted by learner");
@@ -335,7 +332,7 @@ export interface SubagentResultMeta {
 
 /** The data-subagent-artifact part payload: what the UI renders. */
 export interface SubagentArtifactData {
-	kind: JobKind;
+	kind: RecordedJobKind;
 	result: ResearchResult | DemoResult | VisualResult | PdfResult | FigureResult;
 	/** The learner's pinned UI state (invert switch) riding the record. */
 	ui?: { inverted?: boolean };
@@ -364,7 +361,7 @@ export function setSteerUiInverted(
 	return messages.map((m) => {
 		if (m.id !== messageId) return m;
 		const d = (m as LhMarkerMessage).details as Partial<SteerDetails> | undefined;
-		if (!d || (d.kind !== "demo" && d.kind !== "visual")) return m;
+		if (!d || d.kind !== "visual") return m;
 		return { ...m, details: { ...d, ui: { ...d.ui, inverted } } } as LhMessage;
 	});
 }
@@ -374,7 +371,7 @@ export type SteerMessage = LhMarkerMessage;
 
 /** Whether a result is the failure shape (html/svg empty, failure brief). */
 export function isSubagentFailure(
-	kind: JobKind,
+	kind: RecordedJobKind,
 	result: ResearchResult | DemoResult | VisualResult | PdfResult | FigureResult,
 ): boolean {
 	if (kind === "research") {
@@ -406,8 +403,8 @@ export const HIGHLIGHT_KEY_PREFIX = "highlight_";
  *  UpToDate Expert AI answers (both kind "research"). The learner never sees
  *  one in the chat, and one arriving while the teacher is idle waits for the
  *  next learner turn instead of starting a reply. Figures, PDF readings,
- *  demos, visuals and learner highlights are not teacher-only. */
-export function isTeacherOnlyJob(kind: JobKind | undefined, toolCallId: string | undefined): boolean {
+ *  visuals and learner highlights are not teacher-only. */
+export function isTeacherOnlyJob(kind: RecordedJobKind | undefined, toolCallId: string | undefined): boolean {
 	return kind === "research" && !(toolCallId ?? "").startsWith(HIGHLIGHT_KEY_PREFIX);
 }
 
@@ -418,19 +415,21 @@ export function isTeacherOnlySteer(steer: Pick<LhMarkerMessage, "customType" | "
 	return isTeacherOnlyJob(d?.kind, d?.toolCallId);
 }
 
+/** What the teacher reads when an old session still owes a demo's result. */
+const DEMOS_REMOVED_TEXT =
+	"The interactive demo requested earlier is not coming: interactive demos have been removed from the app. Teach the point in words, or with a figure if a picture carries it.";
+
 /** The model-facing text of a steer: what the result IS, what to do with it. */
 function steerText(
-	kind: JobKind,
+	kind: RecordedJobKind,
 	result: ResearchResult | DemoResult | VisualResult | PdfResult | FigureResult,
 	toolCallId: string,
 ): string {
+	// Only an old demo job that finished but was never delivered reaches this.
+	if (kind === "demo") return DEMOS_REMOVED_TEXT;
 	if (isSubagentFailure(kind, result)) {
 		if (kind === "research")
 			return `${(result as ResearchResult).brief}\n\nContinue with what you can establish and flag the uncertainty to the learner.`;
-		if (kind === "demo")
-			return `The demo "${(result as DemoResult).title}" could not be built: ${
-				(result as DemoResult).notes ?? "unknown reason"
-			}. Fall back to explaining in prose; if the brief was the problem, re-call demo with a tighter one.`;
 		if (kind === "pdf")
 			return `${(result as PdfResult).brief}\n\nContinue with what you can establish from the session and flag the gap to the learner.`;
 		if (kind === "figure")
@@ -447,10 +446,6 @@ function steerText(
 	if (kind === "pdf")
 		return `PDF reading complete — the reader's brief on "${(result as PdfResult).path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\n${(result as PdfResult).brief}`;
 	if (kind === "figure") return (result as FigureResult).brief;
-	if (kind === "demo")
-		return `The demo "${(result as DemoResult).title}" is built, headlessly tested, and rendered in the lesson. Builder notes: ${
-			(result as DemoResult).notes ?? "(none)"
-		}.\nTeach with it — reference its controls by name and point the learner at what to try.`;
 	return `The figure is drawn, verified by inspection, and rendered in the lesson. Maker notes: ${
 		(result as VisualResult).notes ?? "(none)"
 	}.\nReference its elements as you teach.`;
@@ -501,11 +496,10 @@ export function buildAbortSteer(
 
 /** What the teacher reads: one line telling it the result is not coming,
  * how to acknowledge, and that re-dispatching is allowed. */
-function abortText(kind: JobKind): string {
+function abortText(kind: RecordedJobKind): string {
 	if (kind === "research")
 		return "Research aborted — the learner aborted the research job, so no brief is coming. Acknowledge it in one line and continue teaching without it (or offer to re-dispatch it).";
-	if (kind === "demo")
-		return "The demo job was aborted by the learner — no demo is coming. Acknowledge it in one line and teach the topic in prose instead (a re-dispatch is fine if the learner wants it).";
+	if (kind === "demo") return DEMOS_REMOVED_TEXT;
 	if (kind === "pdf")
 		return "The PDF reading job was aborted by the learner — no brief is coming. Acknowledge it in one line and continue without it (a re-dispatch is fine if the learner wants it).";
 	if (kind === "figure")

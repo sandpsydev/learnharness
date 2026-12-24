@@ -254,7 +254,7 @@ const imageResult = (over: Partial<FigureResult> = {}): FigureResult => ({
 });
 
 const inChat = (node: React.ReactNode) => (
-	<ChatActionsContext.Provider value={{ chatId: "chat_abc_123", syncFromServer: async () => {}, sendText: () => {}, openSetup: () => {} }}>{node}</ChatActionsContext.Provider>
+	<ChatActionsContext.Provider value={{ chatId: "chat_abc_123", syncFromServer: async () => {}, openSetup: () => {} }}>{node}</ChatActionsContext.Provider>
 );
 
 describe("the figure card", () => {

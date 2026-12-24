@@ -200,7 +200,7 @@ describe("activity section render", () => {
 		const html = renderToStaticMarkup(
 			<ActivitySection
 				feed={{
-					jobs: [job({ id: "j1", kind: "demo", activity: "building sandbox…", title: "Chain-rule demo" })],
+					jobs: [job({ id: "j1", kind: "visual", activity: "drawing figure…", title: "Chain-rule figure" })],
 					extractions: [{ id: "cx", chatId: "cx", title: "Old lesson", phase: "merging", startedAt: NOW - 60_000 }],
 				}}
 			/>,
@@ -208,8 +208,8 @@ describe("activity section render", () => {
 		assert.match(html, /data-testid="activity-section"/);
 		assert.match(html, /data-testid="activity-blob-job"/);
 		assert.match(html, /data-testid="activity-blob-extraction"/);
-		assert.match(html, /Chain-rule demo/);
-		assert.match(html, /building sandbox…/);
+		assert.match(html, /Chain-rule figure/);
+		assert.match(html, /drawing figure…/);
 		assert.match(html, /Extraction — merging/);
 		// Unpriced job → "—", never $0.0000 (doctrine); both blobs show it.
 		assert.match(html, /activity-blob-cost[^>]*>—</);
@@ -221,7 +221,7 @@ describe("activity section render", () => {
 		// Truncation-reveals KEEP native title (tooltip wave mechanism rule):
 		// the truncated activity + title spans carry title= — a styled
 		// tooltip adds nothing over an ellipsis reveal.
-		assert.match(html, /title="building sandbox…"/);
+		assert.match(html, /title="drawing figure…"/);
 	});
 
 

@@ -145,9 +145,9 @@ describe("staleVarNames — the removal half of application (owner repro: resets
 
 describe("agent section compose helpers — the replace-whole PUT body", () => {
 	it("composeTool carries the rest of the section verbatim", () => {
-		const before = { tools: { demo: false }, prompts: { "system-prompt.md": true } };
+		const before = { tools: { pdf: false }, prompts: { "system-prompt.md": true } };
 		const after = composeTool(before, "visual", false);
-		assert.deepEqual(after.tools, { demo: false, visual: false });
+		assert.deepEqual(after.tools, { pdf: false, visual: false });
 		assert.deepEqual(after.prompts, { "system-prompt.md": true }, "prompts untouched");
 	});
 
@@ -188,7 +188,7 @@ describe("agent section compose helpers — the replace-whole PUT body", () => {
 		const cleared = composeSearchEngine(withPin, null);
 		assert.equal(cleared.search, undefined);
 		// no pin to begin with → carried verbatim
-		assert.deepEqual(composeSearchEngine({ tools: { demo: true } }, null).tools, { demo: true });
+		assert.deepEqual(composeSearchEngine({ tools: { pdf: true } }, null).tools, { pdf: true });
 	});
 
 	it("composeSearchEngine: the explicit preference writes agent.search.engine", () => {

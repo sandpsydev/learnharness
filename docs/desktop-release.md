@@ -89,7 +89,7 @@ The workflow maps the certificate secrets to electron-builder's `CSC_LINK` / `CS
 ## First release runbook
 
 1. Push the implementation; run the manual Desktop release workflow.
-2. Human smoke on Windows/Linux: install/open, window buttons and dragging, sidebar at narrow widths, zoom, setup/keys, session/resume, native PDF/SVG verification and demo helper. macOS remains signed/notarized through the production path.
+2. Human smoke on Windows/Linux: install/open, window buttons and dragging, sidebar at narrow widths, zoom, setup/keys, session/resume, native PDF/SVG verification and browser helper. macOS remains signed/notarized through the production path.
 3. Add macOS signing/notarization secrets.
 4. Bump `package.json` and the lockfile to the agreed release version; run local gates and push a matching `v...` tag.
 5. Wait for **all three** packaging jobs **and the final Verify draft release job** — the gate mechanically checks the draft's 11 assets and the three update feeds (single draft, right names/version/sizes/upload state, feeds referencing only what the release actually holds). If it fails, fix the cause and re-run the workflow before publishing; electron-builder replaces same-named assets on re-upload, and the gate rejects leftovers.

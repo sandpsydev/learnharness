@@ -44,7 +44,6 @@ export const CURRENT_SETTINGS_VERSION = 1;
  *  the strong slot (one controller, the model picker). Tests pin the set. */
 export const BACKGROUND_MODEL_ROLES = [
 	"researcher",
-	"demoBuilder",
 	"visualMaker",
 	"extractor",
 	"auditor",
@@ -65,7 +64,7 @@ export interface RoleModelOverride {
 
 /** The capability tiers a user can pin models into (owner-settled mapping):
  *  strong = prober + teacher (also the per-session default-teacher
- *  starting point); cheap = researcher, demo-builder, extractor, auditor,
+ *  starting point); cheap = researcher, extractor, auditor,
 ; vision = visual-maker + pdf-reader + figure-finder. Resolution per role:
  *  ROLE OVERRIDE → slot → factory pin. */
 export const MODEL_SLOTS = ["strong", "cheap", "vision"] as const;
@@ -214,7 +213,7 @@ export interface ModelsSettings {
  *  strongest Claude model: strong carries the teacher, prober, organizer,
  *  scriptwriter and recap writer; vision carries the visual maker, figure
  *  finder and the library's page-description pass. Cheap gets the lighter
- *  Sonnet: researcher, demo builder, extractor (also the Anki generator),
+ *  Sonnet: researcher, extractor (also the Anki generator),
  *  auditor and placer. Thinking levels stay unset (the engine's default
  *  order picks). A slot the learner picked by hand is never replaced. */
 export const CLAUDE_DEFAULT_SLOTS: Readonly<Record<ModelSlotName, { model: { provider: string; id: string } }>> = {
@@ -344,7 +343,6 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	prober: "strong",
 	teacher: "strong",
 	researcher: "cheap",
-	demoBuilder: "cheap",
 	extractor: "cheap",
 	auditor: "cheap",
 	visualMaker: "vision",
@@ -749,7 +747,11 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 		if (Object.keys(models).length) out.models = models;
 	}
 	const tools = sanitizeBooleanMap(raw.tools);
-	if (tools) out.tools = tools;
+	// A switch saved for the removed demo tool: dropped on read, because the
+	// settings screen sends the whole map back and the write side refuses
+	// tools it does not know.
+	if (tools) delete tools.demo;
+	if (tools && Object.keys(tools).length) out.tools = tools;
 	const prompts = sanitizeBooleanMap(raw.prompts);
 	if (prompts) out.prompts = prompts;
 	// Search preference: lenient read side (an unknown engine id drops;

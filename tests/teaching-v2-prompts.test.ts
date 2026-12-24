@@ -166,10 +166,14 @@ describe("teaching v2 prompt rules", () => {
 		assert.ok(teacher.includes("tagged pharmacology"));
 	});
 
-	it("medical figures: no biology toy demos, sourced flowcharts only, never anatomy", () => {
-		for (const text of ["No toy simulations of biology", "Comparison tables first", "only when sourced", "Mechanism chains stay short", "Never draw anatomy"]) {
+	it("medical figures: sourced flowcharts only, never anatomy", () => {
+		for (const text of ["Comparison tables first", "only when sourced", "Mechanism chains stay short", "Never draw anatomy"]) {
 			assert.ok(teacher.includes(text), text);
 		}
+	});
+
+	it("no agent is told about the removed interactive demos", () => {
+		for (const agent of ["teacher", "prober", "practice"] as const) assert.doesNotMatch(composeInstructions(agent), /\bdemos?\b/i, agent);
 	});
 
 	it("the probe and practice prompts do not carry the teacher's rules", () => {

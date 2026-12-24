@@ -1,21 +1,18 @@
 
 /**
- * Demo + visual artifact tests (W6) — deterministic, zero network, no real
- * Chrome:
+ * Artifact card + drawn-figure tests (W6) — deterministic, zero network, no
+ * real Chrome:
  *
- *   1. bridge-script injection (buildDemoSrcDoc) + the pure bridge-message
- *      reducer (reduceDemoBridgeState)
- *   2. card rendering (static markup): sandboxed iframe attrs, error chip,
+ *   1. card rendering (static markup): dispatch cards, delivered results,
  *      failure notes, SVG image documents
- *   3. the demo-builder loop with a FAKE model + FAKE headless (success with
- *      a fix iteration, untested-final verification, never-clean failure,
- *      no-Chrome failure)
- *   4. the visual-maker loop (fake model + fake headless): render-and-look
+ *   2. the visual-maker loop (fake model + fake headless): render-and-look
  *      success, forced look on premature finish, never-writes failure
- *   5. job runners + dispatch (demo part → demo job → steer via a fake
- *      deliver; visual failure path; end-to-end dispatch through
- *      handleChatRequest with the ack protocol)
- *   6. tool registry wiring (server-executed dispatch tools, schemas)
+ *   3. job runners + dispatch (visual part → visual job → steer via a fake
+ *      deliver; failure path; end-to-end dispatch through handleChatRequest
+ *      with the ack protocol)
+ *   4. tool registry wiring (server-executed dispatch tools, schemas)
+ *
+ * Old sessions that still hold an interactive demo: retired-demos.test.tsx.
  *
  * Cleanup follows tests/jobs.test.ts idioms (created chat/job files removed
  * in the after() hook; overrides reset in finally blocks).
@@ -33,14 +30,6 @@ import { Value } from "typebox/value";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PATHS } from "../config.ts";
-import {
-	buildDemoSrcDoc,
-	DEMO_BRIDGE_SCRIPT,
-	DemoCard,
-	DemoErrorChip,
-	INITIAL_DEMO_BRIDGE_STATE,
-	reduceDemoBridgeState,
-} from "../components/artifacts/demo-card.tsx";
 import { svgNaturalWidth, VisualCard, VisualOutputCard } from "../components/artifacts/visual-card.tsx";
 import { slugFilename } from "../components/artifacts/download.ts";
 import { chartSize } from "../components/session-overlay.tsx";
@@ -49,10 +38,9 @@ import { DispatchCard } from "../components/artifacts/dispatch-card.tsx";
 import { JobCard, PdfJobCard } from "../components/artifacts/job-card.tsx";
 import { ToolCallCard } from "../components/artifacts/tool-call-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
-import { demoInputSchema, jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
-import { runDemoBuilder } from "../src/agent/subagents/demo-builder.ts";
-import { headlessOverride, type DemoRunResult, type HeadlessApi } from "../src/agent/subagents/headless.ts";
-import { createJobRunner, demoModelOverride, visualModelOverride } from "../src/agent/subagents/runner.ts";
+import { jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
+import { headlessOverride, type HeadlessApi } from "../src/agent/subagents/headless.ts";
+import { createJobRunner, visualModelOverride } from "../src/agent/subagents/runner.ts";
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
 import { buildAbortSteer, buildSubagentSteer, isSubagentFailure, setSteerUiInverted, type SteerMessage } from "../src/core/contracts.ts";
 import type { JobRecord } from "../src/core/contracts.ts";
@@ -116,7 +104,6 @@ after(() => {
 		}
 	}
 	headlessOverride.current = undefined;
-	demoModelOverride.current = undefined;
 	visualModelOverride.current = undefined;
 });
 
@@ -140,22 +127,11 @@ function scriptedModel(turns: Array<{ toolCalls?: Array<{ toolCallId: string; to
 
 // ─── fake headless ───────────────────────────────────────────────────────────
 
-const CLEAN_RUN: DemoRunResult = { consoleErrors: [], pageErrors: [], failedRequests: [], ok: true };
-const BROKEN_RUN: DemoRunResult = {
-	consoleErrors: ["Uncaught ReferenceError: foo is not defined"],
-	pageErrors: [],
-	failedRequests: [],
-	ok: false,
-};
-
 function fakeHeadless(opts: {
-	/** Return BROKEN_RUN for html matching this substring, else CLEAN_RUN. */
-	brokenWhenIncludes?: string;
 	/** Throw for the first N renderSvg calls (then succeed). */
 	renderFailures?: number;
-} = {}): HeadlessApi & { demoRuns: string[]; svgRenders: string[] } {
+} = {}): HeadlessApi & { svgRenders: string[] } {
 	const api = {
-		demoRuns: [] as string[],
 		svgRenders: [] as string[],
 		available() {
 			return true;
@@ -163,9 +139,8 @@ function fakeHeadless(opts: {
 		unavailableReason() {
 			return null;
 		},
-		async runDemo(html: string): Promise<DemoRunResult> {
-			api.demoRuns.push(html);
-			return opts.brokenWhenIncludes && html.includes(opts.brokenWhenIncludes) ? BROKEN_RUN : CLEAN_RUN;
+		async renderPdfPages(): Promise<never> {
+			throw new Error("should not render a PDF");
 		},
 		async renderSvg(svg: string): Promise<Buffer> {
 			api.svgRenders.push(svg);
@@ -179,16 +154,13 @@ function fakeHeadless(opts: {
 			return canvas.toBuffer("image/png");
 		},
 	};
-	return api as HeadlessApi & { demoRuns: string[]; svgRenders: string[] };
+	return api;
 }
 
 function noChromeHeadless(): HeadlessApi {
 	return {
 		available: () => false,
 		unavailableReason: () => "No Chrome/Chromium found for headless testing. Install Google Chrome or set CHROME_PATH.",
-		runDemo: async () => {
-			throw new Error("should not run");
-		},
 		renderSvg: async () => {
 			throw new Error("should not render");
 		},
@@ -198,60 +170,7 @@ function noChromeHeadless(): HeadlessApi {
 	};
 }
 
-// ─── 1. bridge injection + reducer ───────────────────────────────────────────
-
-describe("demo bridge", () => {
-	it("injects the resize + error hooks before </body>", () => {
-		const srcDoc = buildDemoSrcDoc("<!doctype html><html><body><canvas id=\"c\"></canvas></body></html>");
-		assert.match(srcDoc, /demo-resize/);
-		assert.match(srcDoc, /demo-error/);
-		assert.match(srcDoc, /ResizeObserver/);
-		assert.match(srcDoc, /window\.addEventListener\("error"/);
-		// the bridge lands inside the document, and the original content survives
-		assert.ok(srcDoc.indexOf("ResizeObserver") < srcDoc.indexOf("</body>"));
-		assert.match(srcDoc, /<canvas id="c">/);
-	});
-
-	it("appends the bridge when the document has no </body>", () => {
-		const srcDoc = buildDemoSrcDoc("<div>fragment demo</div>");
-		assert.match(srcDoc, /demo-resize/);
-		assert.ok(srcDoc.endsWith("</script>"));
-		assert.match(srcDoc, /fragment demo/);
-	});
-
-	it("reduceDemoBridgeState handles resize, error, and garbage", () => {
-		let state = INITIAL_DEMO_BRIDGE_STATE;
-		state = reduceDemoBridgeState(state, { type: "demo-resize", height: 421.7 });
-		assert.equal(state.height, 422);
-		assert.equal(state.error, null);
-		// clamped
-		state = reduceDemoBridgeState(state, { type: "demo-resize", height: 99999 });
-		assert.equal(state.height, 2400);
-		state = reduceDemoBridgeState(state, { type: "demo-resize", height: 5 });
-		assert.equal(state.height, 80);
-		// invalid payloads ignored
-		assert.equal(reduceDemoBridgeState(state, { type: "demo-resize", height: "tall" }).height, 80);
-		assert.equal(reduceDemoBridgeState(state, { type: "demo-resize" }).height, 80);
-		// errors recorded, with a fallback message
-		state = reduceDemoBridgeState(state, { type: "demo-error", message: "x is not defined" });
-		assert.equal(state.error, "x is not defined");
-		assert.equal(state.height, 80, "error does not clobber height");
-		state = reduceDemoBridgeState(state, { type: "demo-error" });
-		assert.equal(state.error, "unknown error");
-		// unknown types and non-objects ignored
-		assert.deepEqual(reduceDemoBridgeState(state, { type: "something-else" }), state);
-		assert.deepEqual(reduceDemoBridgeState(state, "demo-resize"), state);
-		assert.deepEqual(reduceDemoBridgeState(state, null), state);
-	});
-});
-
-// ─── 2. card rendering ───────────────────────────────────────────────────────
-
-const DEMO_HTML = "<!doctype html><html><body><h1>oscillator</h1><script>let t=0;</script></body></html>";
-
-function part(state: string, output?: unknown) {
-	return { type: "tool-demo", state, toolCallId: "call-1", input: { title: "Oscillator", brief: "b" }, output };
-}
+// ─── 1. card rendering ───────────────────────────────────────────────────────
 
 describe("dispatch card rendering (the tool-call ack box)", () => {
 	const ackPart = { type: "tool-research", state: "output-available", toolCallId: "call-1", input: { question: "q" }, output: "Dispatched (job j1)." };
@@ -352,32 +271,6 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 });
 
 describe("steer card rendering (the delivered artifact)", () => {
-	it("renders a sandboxed demo iframe (allow-scripts, NO allow-same-origin) with the bridge injected", () => {
-		const steer = buildSubagentSteer(
-			{ id: "jd", kind: "demo", toolCallId: "cd" },
-			{ title: "Damped oscillator", html: DEMO_HTML, tested: true },
-		);
-		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0] as never} />);
-		assert.match(html, /sandbox="allow-scripts"/);
-		assert.ok(!html.includes("allow-same-origin"), "never allow-same-origin");
-		assert.match(html, /demo-resize/);
-		assert.match(html, /demo-error/);
-		assert.match(html, /Damped oscillator/);
-		assert.match(html, /interactive demo/i);
-		// the model-facing protocol text never renders for the learner
-		assert.ok(!html.includes("do NOT wait"), "no protocol glue in the bubble");
-	});
-
-	it("renders the demo failure note with no iframe when the build FAILED", () => {
-		const steer = buildSubagentSteer(
-			{ id: "jd", kind: "demo", toolCallId: "cd" },
-			{ title: "T", html: "", tested: true, notes: "FAILED: never passed verification" },
-		);
-		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0] as never} />);
-		assert.match(html, /FAILED: never passed verification/);
-		assert.ok(!html.includes("<iframe"), "no iframe for a failed build");
-	});
-
 	it("renders the verified svg as an image; the maker's notes are glue and stay hidden", () => {
 		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><circle cx="50" cy="50" r="20"/></svg>';
 		const steer = buildSubagentSteer(
@@ -490,21 +383,7 @@ describe("steer card rendering (the delivered artifact)", () => {
 });
 
 
-describe("artifact chrome — scrollbar, invert toggles, downloads (release polish 2026-10-07)", () => {
-	it("demo iframe: scrolling OFF (the bridge auto-sizes; a scrollable iframe traps the wheel) and the invert + download buttons render", () => {
-		const steer = buildSubagentSteer(
-			{ id: "jd3", kind: "demo", toolCallId: "cd3" },
-			{ title: "Wave interference", html: DEMO_HTML, tested: true },
-		);
-		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0] as never} />);
-		assert.match(html, /scrolling="no"/, "no internal scrollbar — the wheel chains to the session");
-		assert.match(html, /toggle-invert-demo-brightness/, "the invert switch (house Toggle)");
-		assert.match(html, /data-testid="demo-download"/);
-		assert.ok(!html.includes("hue-rotate"), "inversion is OFF by default — a manual toggle only");
-		assert.match(html, /interactive demo/, "the kind label lives in the caption header");
-		assert.match(html, /Wave interference/, "the title rides beside the kind label");
-	});
-
+describe("artifact chrome — invert toggles, downloads (release polish 2026-10-07)", () => {
 	it("figure card: invert + download buttons; NO fullscreen button without a chat page (the context is null there)", () => {
 		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><circle cx="50" cy="50" r="20"/></svg>';
 		const html = renderToStaticMarkup(<VisualOutputCard output={{ svg }} />);
@@ -561,26 +440,15 @@ describe("artifact chrome — scrollbar, invert toggles, downloads (release poli
 	});
 });
 
-describe("bridge height: the body-based measure (ratchet fix, 2026-10-07)", () => {
-	it("DEMO_BRIDGE_SCRIPT measures the BODY (scrollHeight + rect + margins), not the viewport-clamped documentElement", () => {
-		// documentElement.scrollHeight = max(content, viewport) latches at
-		// the parent's own height — a demo could grow but never shrink on
-		// window resize (owner-reported). The body metrics are pure content.
-		assert.ok(DEMO_BRIDGE_SCRIPT.includes("Math.max(b.scrollHeight,b.getBoundingClientRect().height)"));
-		assert.ok(DEMO_BRIDGE_SCRIPT.includes("getComputedStyle(b)"));
-		assert.ok(!/post=function\(\)\{send\(\{type:"demo-resize",height:document\.documentElement\.scrollHeight\}\)\};/.test(DEMO_BRIDGE_SCRIPT));
-	});
-});
-
 describe("setSteerUiInverted (the persisted invert switch, 2026-10-07)", () => {
-	const demoSteer = buildSubagentSteer(
-		{ id: "jx", kind: "demo", toolCallId: "cx" },
-		{ title: "T", html: "<p>x</p>", tested: true },
+	const figureSteer = buildSubagentSteer(
+		{ id: "jx", kind: "visual", toolCallId: "cx" },
+		{ svg: "<svg/>" },
 	);
 	const other = { id: "other", role: "user" as const, content: "hi", timestamp: 1 };
 
 	it("writes ui.inverted on the target steer and leaves everything else untouched", () => {
-		const out = setSteerUiInverted([other, demoSteer], demoSteer.id, true);
+		const out = setSteerUiInverted([other, figureSteer], figureSteer.id, true);
 		assert.equal(out.length, 2);
 		assert.deepEqual(
 			(out[1] as { details: { ui?: { inverted?: boolean } } }).details.ui,
@@ -590,89 +458,18 @@ describe("setSteerUiInverted (the persisted invert switch, 2026-10-07)", () => {
 	});
 
 	it("toggles back to false; missing or non-artifact messages are no-ops (same array members)", () => {
-		const on = setSteerUiInverted([demoSteer], demoSteer.id, true);
-		const off = setSteerUiInverted(on, demoSteer.id, false);
+		const on = setSteerUiInverted([figureSteer], figureSteer.id, true);
+		const off = setSteerUiInverted(on, figureSteer.id, false);
 		assert.equal((off[0] as { details: { ui?: { inverted?: boolean } } }).details.ui?.inverted, false);
-		const missing = setSteerUiInverted([demoSteer], "nope", true);
-		assert.equal(missing[0], demoSteer, "no target → identity");
+		const missing = setSteerUiInverted([figureSteer], "nope", true);
+		assert.equal(missing[0], figureSteer, "no target → identity");
 	});
 });
 
 // Generated-figure image boundaries are covered in svg-image.test.tsx.
 // There is no longer a partial regex sanitizer in the display path.
 
-// ─── 3. the demo-builder loop ────────────────────────────────────────────────
-
-const BROKEN_HTML = "<!doctype html><html><body>BROKEN<script>foo();</script></body></html>";
-const GOOD_HTML = "<!doctype html><html><body><canvas id=\"c\"></canvas><script>requestAnimationFrame(function step(){});</script></body></html>";
-
-describe("demo builder (fake model + fake headless)", () => {
-	it("iterates write → run → fix → run → clean → delivers with notes", async () => {
-		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
-		const activities: string[] = [];
-		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: BROKEN_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_demo", input: {} }] },
-			{ toolCalls: [{ toolCallId: "w2", toolName: "write_demo", input: { html: GOOD_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r2", toolName: "run_demo", input: { probe: "typeof step === 'function'" } }] },
-			{ text: "Drag the damping slider to see the oscillation decay." },
-		]);
-
-		const result = await runDemoBuilder(
-			{ title: "Damped oscillator", brief: "A mass on a spring with a damping slider." },
-			{ engine: model, headless, onActivity: (line) => activities.push(line) },
-		);
-
-		assert.equal(result.title, "Damped oscillator");
-		assert.equal(result.html, GOOD_HTML, "delivers the FIXED html");
-		assert.equal(result.tested, true);
-		assert.equal(result.notes, "Drag the damping slider to see the oscillation decay.");
-		assert.equal(headless.demoRuns.length, 2, "ran the broken demo, then the fixed one — no extra verification needed");
-		assert.ok(activities.some((a) => a.startsWith("run_demo: 1 console error")), `activity recorded per iteration: ${activities.join(" | ")}`);
-		assert.ok(activities.includes("run_demo: clean"), "clean run recorded in activity");
-	});
-
-	it("verifies headlessly even when the model forgets run_demo before finishing", async () => {
-		const headless = fakeHeadless();
-		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML } }] },
-			{ text: "Done." },
-		]);
-		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
-		assert.equal(result.html, GOOD_HTML);
-		assert.equal(result.tested, true, "tested by the final verification gate");
-		assert.equal(headless.demoRuns.length, 1, "the gate ran the demo once itself");
-	});
-
-	it("fails (empty html + FAILED notes) when the demo never passes verification", async () => {
-		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
-		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: BROKEN_HTML } }] },
-			{ text: "It works, trust me." },
-		]);
-		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
-		assert.equal(result.html, "");
-		assert.equal(result.tested, true, "the loop ran");
-		assert.match(result.notes ?? "", /^FAILED:/);
-		assert.match(result.notes ?? "", /ReferenceError/);
-	});
-
-	it("fails fast with a clear message when no Chrome is available (never skips testing)", async () => {
-		const model = scriptedModel([{ text: "should never be reached" }]);
-		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless: noChromeHeadless() });
-		assert.equal(result.html, "");
-		assert.match(result.notes ?? "", /^FAILED: .*Chrome/);
-	});
-
-	it("fails when the model never writes a demo", async () => {
-		const model = scriptedModel([{ text: "I cannot build this." }]);
-		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless: fakeHeadless() });
-		assert.equal(result.html, "");
-		assert.match(result.notes ?? "", /^FAILED: the builder never wrote a demo/);
-	});
-});
-
-// ─── 4. the visual-maker loop ────────────────────────────────────────────────
+// ─── 2. the visual-maker loop ────────────────────────────────────────────────
 
 const SVG_1 = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><line x1="10" y1="50" x2="290" y2="50"/></svg>';
 
@@ -765,9 +562,9 @@ describe("visual maker (fake model + fake headless)", () => {
 	});
 });
 
-// ─── 5. job runners + dispatch ───────────────────────────────────────────────
+// ─── 3. job runners + dispatch ───────────────────────────────────────────────
 
-const DEMO_INPUT = { title: "Compound interest", brief: "Slider for rate, curve of growth over 30 years." };
+const FIGURE_INPUT = { brief: "Number line from 0 to 10 with the root marked at 5." };
 
 function waitFor(cond: () => boolean, timeoutMs = 5000, what = "condition"): Promise<void> {
 	return new Promise((resolve, reject) => {
@@ -796,18 +593,18 @@ async function drainRunning(chatId: string): Promise<string> {
 }
 
 
-describe("demo/visual job runners", () => {
-	it("runJob completes a demo: result on the job, steer via deliver, ack stays on the part", async () => {
-		const chat = chatStore.createChat("Test: demo runner");
+describe("visual job runner", () => {
+	it("runJob completes a figure: result on the job, steer via deliver, ack stays on the part", async () => {
+		const chat = chatStore.createChat("Test: visual runner");
 		createdChats.push(chat.id);
 		// Wave B: a NATIVE fixture (the record holds agent history) — the
 		// runner's transcript scan reads it through the projection.
 		chatStore.saveMessages(chat.id, [
-			{ id: "u1", role: "user", content: "show me compounding", timestamp: 1 } as never,
+			{ id: "u1", role: "user", content: "show me the root", timestamp: 1 } as never,
 			{
 				id: "a1",
 				role: "assistant",
-				content: [{ type: "toolCall", id: "call-d1", name: "demo", arguments: DEMO_INPUT as never }],
+				content: [{ type: "toolCall", id: "call-d1", name: "visual", arguments: FIGURE_INPUT as never }],
 				api: "openai-completions",
 				provider: "openrouter",
 				model: "test",
@@ -819,7 +616,7 @@ describe("demo/visual job runners", () => {
 				id: "r1",
 				role: "toolResult",
 				toolCallId: "call-d1",
-				toolName: "demo",
+				toolName: "visual",
 				content: [{ type: "text", text: "Dispatched." }],
 				details: "Dispatched.",
 				isError: false,
@@ -827,43 +624,42 @@ describe("demo/visual job runners", () => {
 			} as never,
 		]);
 
-		const job = jobStore.createJob({ kind: "demo", chatId: chat.id, toolCallId: "call-d1" });
+		const job = jobStore.createJob({ kind: "visual", chatId: chat.id, toolCallId: "call-d1" });
 		createdJobs.push(job.id);
 
 		// runJob has no headless injection point — the module override is the seam.
 		headlessOverride.current = fakeHeadless();
-		demoModelOverride.current = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_demo", input: {} }] },
-			{ text: "Sweep the rate slider." },
+		visualModelOverride.current = scriptedModel([
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_svg", input: { svg: SVG_1 } }] },
+			{ toolCalls: [{ toolCallId: "r1", toolName: "render_svg", input: {} }] },
+			{ text: "The root sits at 5." },
 		]);
 		const { steers, runner } = testRunner();
 		try {
 			await runner.runJob(job.id);
 		} finally {
 			headlessOverride.current = undefined;
-			demoModelOverride.current = undefined;
+			visualModelOverride.current = undefined;
 		}
 
 		const done = jobStore.getJob(job.id)!;
 		assert.equal(done.status, "done");
 		assert.equal(done.activity, "finished", "the worker finishes independently of delivery");
-		const result = done.result as { title: string; html: string; tested: boolean; notes?: string };
-		assert.equal(result.title, "Compound interest");
-		assert.equal(result.html, GOOD_HTML);
-		assert.equal(result.tested, true);
+		const result = done.result as { svg: string; notes?: string };
+		assert.equal(result.svg, SVG_1);
+		assert.equal(result.notes, "The root sits at 5.");
 
 		// The steer carries the artifact for the renderer.
 		assert.equal(steers.length, 1, "exactly one steer");
 		const data = steers[0]!.details as { kind: string; result: unknown };
-		assert.equal(data.kind, "demo");
+		assert.equal(data.kind, "visual");
 		assert.deepEqual(data.result, result);
 
 		// The tool part keeps the DISPATCH ACK forever — the result never
 		// rewrites it (the teacher gets the result once, via the steer).
 		const saved = projectNative(chatStore.getChat(chat.id)!.messages);
-		const part = saved[1]!.parts.find((p) => p.type === "tool-demo");
-		assert.ok(part && part.type === "tool-demo", "demo tool part persisted");
+		const part = saved[1]!.parts.find((p) => p.type === "tool-visual");
+		assert.ok(part && part.type === "tool-visual", "visual tool part persisted");
 		assert.equal(typeof (part as { output?: unknown }).output, "string", "part output is the ack, not the result");
 	});
 
@@ -917,24 +713,24 @@ describe("demo/visual job runners", () => {
 	});
 
 	it("dispatch through a teacher turn: the call acks mid-turn and the runner completes in the background", async () => {
-		const chat = chatStore.createChat("Test: demo spawn dispatch");
+		const chat = chatStore.createChat("Test: visual spawn dispatch");
 		createdChats.push(chat.id);
 		// BYOK turn gate (owner, 2026-09-22): the scripted chat needs a
 		// conversation model — the per-chat pin, exactly like the setup flow.
 		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
 
-		// A teacher that calls demo on turn 1, then continues in the SAME turn.
+		// A teacher that calls visual on turn 1, then continues in the SAME turn.
 		const teacher = scriptedModel([
-			{ toolCalls: [{ toolCallId: "call-d2", toolName: "demo", input: DEMO_INPUT }] },
+			{ toolCalls: [{ toolCallId: "call-d2", toolName: "visual", input: FIGURE_INPUT }] },
 			{ text: "Here it is." },
 		]);
 
 		// The overrides must be live BEFORE the request — dispatch fires the
 		// runner mid-stream, inside the tool execute.
-		demoModelOverride.current = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_demo", input: {} }] },
-			{ text: "Sweep it." },
+		visualModelOverride.current = scriptedModel([
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_svg", input: { svg: SVG_1 } }] },
+			{ toolCalls: [{ toolCallId: "r1", toolName: "render_svg", input: {} }] },
+			{ text: "The root sits at 5." },
 		]);
 		headlessOverride.current = fakeHeadless();
 		const { steers, runner } = testRunner();
@@ -948,7 +744,7 @@ describe("demo/visual job runners", () => {
 						chatId: chat.id,
 						// Wave B: the input-events contract — one event,
 						// never a client transcript.
-						input: { type: "text", text: "teach me compounding" },
+						input: { type: "text", text: "teach me roots" },
 					}),
 				}),
 				// The handler hands the factory the native build options
@@ -971,17 +767,17 @@ describe("demo/visual job runners", () => {
 
 			const job = jobStore.findJobByToolCallId(chat.id, "call-d2");
 			assert.ok(job, "dispatch created a job at tool-execute time");
-			assert.equal(job!.kind, "demo");
+			assert.equal(job!.kind, "visual");
 			createdJobs.push(job!.id);
 
 			// The background runner (fire-and-forget) completes with the overrides.
-			await waitFor(() => jobStore.getJob(job!.id)!.status !== "running", 8000, "demo job completion");
+			await waitFor(() => jobStore.getJob(job!.id)!.status !== "running", 8000, "figure job completion");
 			const done = jobStore.getJob(job!.id)!;
 			assert.equal(done.status, "done");
 
 			const saved = projectNative(chatStore.getChat(chat.id)!.messages);
-			const part = saved[1]!.parts.find((p) => p.type === "tool-demo");
-			assert.ok(part && part.type === "tool-demo", "demo tool part persisted");
+			const part = saved[1]!.parts.find((p) => p.type === "tool-visual");
+			assert.ok(part && part.type === "tool-visual", "visual tool part persisted");
 			assert.equal(part.state, "output-available", "the part resolved with the ack at dispatch time");
 			assert.match(String((part as { output?: unknown }).output), /fire-and-forget/);
 
@@ -991,24 +787,22 @@ describe("demo/visual job runners", () => {
 			// Idempotency: dispatch dedupes by toolCallId — no second job.
 			assert.equal(jobStore.listJobs(chat.id).length, 1, "no duplicate job for the same tool part");
 		} finally {
-			demoModelOverride.current = undefined;
+			visualModelOverride.current = undefined;
 			headlessOverride.current = undefined;
 		}
 	});
 });
 
-// ─── 6. registry wiring ──────────────────────────────────────────────────────
+// ─── 4. registry wiring ──────────────────────────────────────────────────────
 
 describe("tool + renderer registry wiring", () => {
-	it("demo and visual are SERVER-EXECUTED dispatch tools with the contract schemas", () => {
+	it("the job tools are SERVER-EXECUTED dispatch tools with the contract schemas", () => {
 		const { runner } = testRunner();
 		const tools = jobTools({ chatId: "chat_registry", jobStore, spawn: (job) => void runner.runJob(job.id) });
-		assert.deepEqual(Object.keys(tools).sort(), ["demo", "figure", "pdf", "research", "visual"]);
-		for (const name of ["demo", "visual", "research", "pdf", "figure"] as const) {
+		assert.deepEqual(Object.keys(tools).sort(), ["figure", "pdf", "research", "visual"]);
+		for (const name of ["visual", "research", "pdf", "figure"] as const) {
 			assert.equal(typeof (tools[name] as { execute?: unknown }).execute, "function", `${name} executes server-side — fire-and-forget ack per THE ASYNC PROTOCOL`);
 		}
-		assert.equal(Value.Check(demoInputSchema, { title: "T", brief: "b" }), true);
-		assert.equal(Value.Check(demoInputSchema, { brief: "b" }), false, "demo requires a title");
 		assert.equal(Value.Check(visualInputSchema, { brief: "b" }), true);
 		assert.equal(Value.Check(visualInputSchema, {}), false, "visual requires a brief");
 		assert.equal(Value.Check(pdfInputSchema, { path: "/tmp/doc.pdf", question: "q" }), true);
@@ -1016,8 +810,7 @@ describe("tool + renderer registry wiring", () => {
 		assert.equal(Value.Check(pdfInputSchema, { path: "/tmp/doc.pdf" }), false, "pdf requires a question");
 	});
 
-	it("the artifact renderer registry maps demo/visual to the W6 cards", () => {
-		assert.equal(artifactRenderers.demo, DemoCard);
+	it("the artifact renderer registry maps visual to its card", () => {
 		assert.equal(artifactRenderers.visual, VisualCard);
 		// sources v0 — pdf maps to its dispatch card (the live-smoke gap)
 		assert.equal(artifactRenderers.pdf, PdfJobCard);

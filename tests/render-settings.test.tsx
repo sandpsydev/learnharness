@@ -128,7 +128,7 @@ describe("AgentSection (thin SSR)", () => {
 		assert.ok(!html.includes('data-testid="menu-default"'), "no Default row");
 		assert.equal((html.match(/>—<\/span>/g) ?? []).length, 6, "three slots × two — triggers");
 		// the per-role rows are GONE (slots-only)
-		for (const role of ["researcher", "demoBuilder", "visualMaker"]) {
+		for (const role of ["researcher", "visualMaker"]) {
 			assert.ok(!html.includes(`data-testid="role-row-${role}"`), `${role} retired`);
 		}
 		assert.ok(html.includes('data-testid="group-models"'), "Models sub-group");
@@ -181,8 +181,8 @@ describe("AgentSection (thin SSR)", () => {
 		assert.ok(row.includes('aria-checked="false"'), "stored-off renders off");
 	});
 
-	it("renders the owner's FINAL tool list — research, demo, visual, pdf, figure", () => {
-		assert.deepEqual([...TOGGLE_TOOLS], ["research", "demo", "visual", "pdf", "figure"]);
+	it("renders the owner's tool list — research, visual, pdf, figure", () => {
+		assert.deepEqual([...TOGGLE_TOOLS], ["research", "visual", "pdf", "figure"]);
 		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => {}} onModelsChange={() => {}} />);
 		for (const id of TOGGLE_TOOLS) assert.ok(html.includes(`data-testid="tool-row-${id}"`), id);
 	});
@@ -197,7 +197,7 @@ describe("AgentSection (thin SSR)", () => {
 	it("an overridden SLOT shows its model in the trigger, tools carry the delta", () => {
 		const html = renderToStaticMarkup(
 			<AgentSection
-				agent={{ tools: { demo: false } }}
+				agent={{ tools: { pdf: false } }}
 				models={{ strong: { model: { provider: "zai", id: "glm-4.7-flash" } } }}
 				onSectionChange={() => {}}
 				onModelsChange={() => {}}
@@ -206,7 +206,7 @@ describe("AgentSection (thin SSR)", () => {
 		// The trigger shows the stored id even with no catalog loaded (a
 		// trigger reading "Default" over a live override would lie).
 		assert.ok(html.includes("glm-4.7-flash"), "the override id is visible (prettyModel form, no auto-caps)");
-		assert.ok(tagOf(html, "toggle-tool-demo").includes('aria-checked="false"'), "demo off");
+		assert.ok(tagOf(html, "toggle-tool-pdf").includes('aria-checked="false"'), "pdf off");
 		assert.ok(tagOf(html, "toggle-tool-visual").includes('aria-checked="true"'), "visual still on");
 	});
 

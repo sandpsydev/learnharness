@@ -83,7 +83,9 @@ test("web ChatGPT login supplies only an opaque browser action; cancel/replaceme
 		const firstId = new URL(first.browserAction, "http://localhost:3000").searchParams.get("id")!;
 		assert.equal(await owner.takeBrowserAction(firstId, "http://localhost:3000"), undefined);
 		const secondId = new URL(second.browserAction, "http://localhost:3000").searchParams.get("id")!;
+		assert.equal(await owner.takeBrowserAction(secondId, "http://other.example"), undefined, "only the page that asked may use the link");
 		const target = new URL((await owner.takeBrowserAction(secondId, "http://localhost:3000"))!);
+		assert.equal(await owner.takeBrowserAction(secondId, "http://localhost:3000"), undefined, "and only once");
 		assert.equal(target.origin, "https://auth.openai.com");
 		const callback = new URL(target.searchParams.get("redirect_uri")!);
 		assert.equal(callback.hostname, "127.0.0.1"); assert.equal(callback.pathname, "/auth/callback");

@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CircleHelpIcon, ClipboardXIcon, DumbbellIcon, EyeIcon, EyeOffIcon, PlusIcon } from "lucide-react";
 import { DoneTick, GroupedSessions, folderApi, newChatHref, useCollapsedFolders, useHideDone } from "@/components/chat-folders";
 import { CaptureBox, QueueContents, useCaptures } from "@/components/captures";
+import { ExpertAiStoppedNotice } from "@/components/expert-ai-stopped";
 import { LhMark } from "@/components/lh-mark";
 import { RecapNoteLine } from "@/components/recap-note-line";
 import { sessionMeta } from "@/components/sidebar";
@@ -124,6 +125,8 @@ export function PhoneHomeView({
 					<CaptureBox state={captures} autoFocus={false} />
 					{captures.error && <p role="alert" className="text-sm text-destructive">{captures.error}</p>}
 				</section>
+
+				<ExpertAiStoppedNotice />
 
 				{captures.captures.length > 0 && (
 					<section aria-label="Study queue" data-testid="tonights-questions" className="flex flex-col gap-2">

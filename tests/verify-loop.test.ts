@@ -278,6 +278,43 @@ describe("API guard", () => {
 	});
 });
 
+describe("saying so when Expert AI questions have stopped going out", () => {
+	const AT = new Date("2026-12-25T08:00:00.000Z");
+	const minutesLater = (n: number) => new Date(AT.getTime() + n * 60_000);
+	const report = (body: unknown) => call({ method: "POST", path: "/v1/status", body: JSON.stringify(body), headers: { "content-type": "application/json" } }, { now: () => AT });
+	const HOUR = 3_600_000;
+
+	it("needs the pairing token and a clear on/off, like every other call", async () => {
+		assert.equal((await call({ method: "POST", path: "/v1/status", body: "{}", headers: { authorization: "Bearer wrong" } })).status, 401);
+		assert.equal((await report({ paused: "x" })).status, 400);
+	});
+
+	it("is quiet while the extension works, and names a pause, the off switch or silence when questions wait", async () => {
+		for (const left of verifyStore.listItems({ status: ["queued"] })) verifyStore.updateItem(left.id, { status: "dismissed" });
+		assert.equal((await report({ automatic: true, paused: "Sign in first." })).status, 200);
+		assert.equal(verifyServer.expertAiStopped(AT, HOUR), null, "nothing waiting, nothing to say");
+		const chatId = newChat();
+		const [item] = verifyStore.addItems(chatId, [{ prompt: GOOD_PROMPT }]);
+		assert.deepEqual(verifyServer.expertAiStopped(AT, HOUR), { why: "paused", waiting: 1, reason: "Sign in first." });
+		await report({ automatic: false });
+		assert.equal(verifyServer.expertAiStopped(AT, HOUR)?.why, "off");
+		await report({ automatic: true });
+		assert.equal(verifyServer.expertAiStopped(minutesLater(5), HOUR), null);
+		assert.equal(verifyServer.expertAiStopped(minutesLater(11), HOUR)?.why, "silent");
+		verifyStore.updateItem(item!.id, { status: "dismissed" });
+	});
+
+	it("gives a fresh start time to hear from the extension, then says it never did", () => {
+		const g = globalThis as { __lhVerifyLastSeen?: string };
+		delete g.__lhVerifyLastSeen;
+		const chatId = newChat();
+		const [item] = verifyStore.addItems(chatId, [{ prompt: GOOD_PROMPT }]);
+		assert.equal(verifyServer.expertAiStopped(AT, 60_000), null);
+		assert.equal(verifyServer.expertAiStopped(AT, HOUR)?.why, "silent");
+		verifyStore.updateItem(item!.id, { status: "dismissed" });
+	});
+});
+
 // ─── the loop: queue → ask → answer → teacher ────────────────────────────────
 
 const NCBI_XML = `<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>10471</PMID><Article><Journal><JournalIssue><PubDate><Year>1999</Year></PubDate></JournalIssue><Title>NEJM</Title></Journal><ArticleTitle>RALES trial</ArticleTitle></Article></MedlineCitation><PubmedData><ArticleIdList><ArticleId IdType="doi">10.1056/nejm199909023411001</ArticleId></ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>`;

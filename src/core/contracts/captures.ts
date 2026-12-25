@@ -14,8 +14,11 @@ export interface CaptureItem {
 	status: CaptureStatus;
 	createdAt: string;
 	updatedAt: string;
-	/** The teaching session started from this capture, once there is one. */
+	/** The teaching session started from this capture, once there is one. The
+	 *  capture is done only when that session holds the learner's message. */
 	chatId?: string;
+	/** Made by the phone for one save, so a repeated save is not stored twice. */
+	requestId?: string;
 	/** Set on items added as part of a named topic list (the bulk route). The
 	 *  home page shows them as one collapsible group under this name; a plain
 	 *  capture has no list. */

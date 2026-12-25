@@ -15,6 +15,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckIcon, ChevronLeftIcon, XIcon } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
+import { addUnsaved, keepRound, keptRound, refusedCount, sendUnsaved, unsavedCount } from "@/components/quiz-progress";
 import { cn } from "@/lib/utils";
 import {
 	QUIZ_SIZES,
@@ -290,6 +291,8 @@ export function QuizEndView({
 	answers,
 	onRedo,
 	onAgain,
+	onDone,
+	redoError,
 	backHref,
 }: {
 	questions: readonly RoundQuestion[];
@@ -297,6 +300,9 @@ export function QuizEndView({
 	answers: Readonly<Record<string, QuizAnswerState>>;
 	onRedo: (missed: readonly RoundQuestion[]) => void;
 	onAgain: () => void;
+	onDone?: () => void;
+	/** Why Redo missed could not start; the results stay on screen. */
+	redoError?: string | null;
 	backHref: string;
 }) {
 	const right = questions.filter((q) => answers[q.id]?.grade.outcome === "right").length;
@@ -314,6 +320,7 @@ export function QuizEndView({
 					<button type="button" data-testid="quiz-redo" onClick={() => onRedo(missed)} className={cn(BUTTON, PRIMARY)}>
 						Redo missed ({missed.length})
 					</button>
+					{redoError && <p role="alert" data-testid="quiz-redo-error" className="text-sm text-destructive">{redoError}</p>}
 					<ul data-testid="quiz-missed" className="flex flex-col gap-3">
 						{missed.map((q) => {
 							const a = answers[q.id];
@@ -341,7 +348,7 @@ export function QuizEndView({
 				<button type="button" data-testid="quiz-again" onClick={onAgain} className={cn(BUTTON, "flex-1")}>
 					New round
 				</button>
-				<Link href={backHref} data-testid="quiz-done" className={cn(BUTTON, "flex-1")}>
+				<Link href={backHref} onClick={onDone} data-testid="quiz-done" className={cn(BUTTON, "flex-1")}>
 					Done
 				</Link>
 			</div>
@@ -359,14 +366,30 @@ type Stage =
 	| { name: "round"; round: QuizRoundPayload; position: number; redo: boolean }
 	| { name: "end"; round: QuizRoundPayload };
 
+const REDO_FAILED = "The redo could not start. Your results are still here. Try again.";
+const REDO_GONE = "These questions are no longer there, so they cannot be asked again.";
+/** How often answers that could not be saved are tried again. */
+const RESEND_MS = 15_000;
+
 function scopeBody(scope: QuizScope): Record<string, string> {
 	return scope as Record<string, string>;
 }
 
+/** One mount per lesson or folder, so switching never carries a round over. */
 export function QuizScreen({ scope }: { scope: QuizScope }) {
+	return <QuizRun key={scopeKey(scope)} scope={scope} />;
+}
+
+function QuizRun({ scope }: { scope: QuizScope }) {
 	const [stage, setStage] = useState<Stage>({ name: "loading" });
 	const [answers, setAnswers] = useState<Record<string, QuizAnswerState>>({});
 	const [busy, setBusy] = useState(false);
+	const [redoError, setRedoError] = useState<string | null>(null);
+	/** This round was picked up again after a reload or a visit elsewhere. */
+	const [resumed, setResumed] = useState(false);
+	const [unsaved, setUnsaved] = useState(0);
+	const [refused, setRefused] = useState(0);
+	const refusedBefore = useRef(refusedCount());
 	const topRef = useRef<HTMLDivElement | null>(null);
 	const key = scopeKey(scope);
 
@@ -381,10 +404,52 @@ export function QuizScreen({ scope }: { scope: QuizScope }) {
 			.catch(() => setStage({ name: "failed" }));
 	}, [key]);
 
+	/** Send every answer that is still waiting; the screen says how many are left. */
+	const resend = useCallback(async () => {
+		await sendUnsaved();
+		setRefused(refusedCount() - refusedBefore.current);
+		setUnsaved(unsavedCount());
+	}, []);
+
 	useEffect(() => {
+		const kept = keptRound(key);
+		if (kept) {
+			setAnswers(kept.answers);
+			setStage(kept.stage);
+			setResumed(kept.stage.name === "round");
+			void resend();
+			return;
+		}
 		setStage({ name: "loading" });
-		loadOverview();
-	}, [loadOverview]);
+		// First, so the counts and "missed first" know about them.
+		void resend().then(loadOverview);
+	}, [key, loadOverview, resend]);
+
+	useEffect(() => {
+		if (stage.name === "round" || stage.name === "end") keepRound(key, { stage, answers });
+	}, [key, stage, answers]);
+
+	useEffect(() => {
+		if (unsaved === 0) return;
+		const again = () => void resend();
+		const timer = setInterval(again, RESEND_MS);
+		window.addEventListener("online", again);
+		return () => {
+			clearInterval(timer);
+			window.removeEventListener("online", again);
+		};
+	}, [unsaved, resend]);
+
+	/** Leave this round for good: the set-up screen, or away. */
+	const forget = useCallback(() => {
+		keepRound(key, null);
+		setResumed(false);
+		setRedoError(null);
+	}, [key]);
+	const again = useCallback(() => {
+		forget();
+		void resend().then(loadOverview);
+	}, [forget, resend, loadOverview]);
 
 	// Each new question starts at the top of the screen (a phone keeps the old scroll otherwise).
 	const position = stage.name === "round" ? stage.position : stage.name === "end" ? -1 : -2;
@@ -395,18 +460,23 @@ export function QuizScreen({ scope }: { scope: QuizScope }) {
 	const startRound = useCallback(
 		async (size: QuizSize, only?: readonly string[]) => {
 			setBusy(true);
+			setRedoError(null);
+			// A failed Redo stays on the results; a failed first start says so on its own screen.
+			const failed = (gone: boolean) => (only ? setRedoError(gone ? REDO_GONE : REDO_FAILED) : setStage({ name: "failed" }));
 			try {
 				const res = await fetch("/api/quiz/rounds", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({ ...scopeBody(scope), size, ...(only ? { questionIds: only } : {}) }),
 				});
-				if (!res.ok) return setStage({ name: "failed" });
+				if (!res.ok) return failed(res.status === 404);
 				const round = (await res.json()) as QuizRoundPayload;
+				if (round.questions.length === 0) return failed(true);
 				setAnswers({});
-				setStage(round.questions.length === 0 ? { name: "failed" } : { name: "round", round, position: 0, redo: only !== undefined });
+				setResumed(false);
+				setStage({ name: "round", round, position: 0, redo: only !== undefined });
 			} catch {
-				setStage({ name: "failed" });
+				failed(false);
 			} finally {
 				setBusy(false);
 			}
@@ -418,14 +488,12 @@ export function QuizScreen({ scope }: { scope: QuizScope }) {
 		(q: RoundQuestion, roundId: string, redo: boolean, picked: number[] | null) => {
 			const grade = gradeAnswer(q, picked);
 			setAnswers((prev) => ({ ...prev, [q.id]: { picked, grade } }));
-			// Remember it for next time; a failed save never interrupts the quiz.
-			void fetch("/api/quiz/answers", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ ...scopeBody(scope), roundId, questionId: q.id, chatId: q.chatId, outcome: grade.outcome, ...(redo ? { redo: true } : {}) }),
-			}).catch(() => undefined);
+			// Remember it for next time. A failed save never interrupts the quiz:
+			// the answer waits on this device and is sent again.
+			addUnsaved({ ...scopeBody(scope), roundId, questionId: q.id, chatId: q.chatId, outcome: grade.outcome, ...(redo ? { redo: true } : {}) });
+			void resend();
 		},
-		[scope],
+		[scope, resend],
 	);
 
 	const backHref = "/";
@@ -449,6 +517,18 @@ export function QuizScreen({ scope }: { scope: QuizScope }) {
 				)}
 				{stage.name === "setup" && <QuizSetupView overview={stage.overview} onStart={(size) => void startRound(size)} />}
 				{busy && <p className="text-sm text-muted-foreground">Starting…</p>}
+				{stage.name === "round" && resumed && (
+					<div data-testid="quiz-resumed" className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+						<span>Picked up where you left off.</span>
+						<button type="button" data-testid="quiz-start-over" onClick={again} className="min-h-11 shrink-0 px-2 underline underline-offset-2">Start over</button>
+					</div>
+				)}
+				{(unsaved > 0 || refused > 0) && (
+					<p role="status" data-testid="quiz-unsaved" className="text-sm text-muted-foreground">
+						{unsaved > 0 && `${unsaved} ${unsaved === 1 ? "answer is" : "answers are"} not saved yet. They will be sent when the connection is back. `}
+						{refused > 0 && `${refused} ${refused === 1 ? "answer" : "answers"} could not be saved.`}
+					</p>
+				)}
 				{stage.name === "round" && (() => {
 					const { round, position: at, redo } = stage;
 					const q = round.questions[at]!;
@@ -473,7 +553,9 @@ export function QuizScreen({ scope }: { scope: QuizScope }) {
 						answers={answers}
 						backHref={backHref}
 						onRedo={(missed) => void startRound("all", missed.map((m) => m.id))}
-						onAgain={loadOverview}
+						redoError={redoError}
+						onDone={forget}
+						onAgain={again}
 					/>
 				)}
 			</main>

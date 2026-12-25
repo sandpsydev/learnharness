@@ -10,8 +10,10 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { ExpertAiStoppedView } from "@/components/expert-ai-stopped";
 import { PhonePage } from "@/components/phone";
 import { timeAgo } from "@/components/sidebar";
+import type { ExpertAiStopped } from "@/src/core";
 
 /** The shape GET /api/verify/queue returns (mirrors the server's QueueEntry). */
 export interface QueueRow {
@@ -25,9 +27,10 @@ export interface QueueRow {
 
 const REFRESH_MS = 30_000;
 
-export function QueueView({ queue, now }: { queue: readonly QueueRow[] | null; now?: Date }) {
+export function QueueView({ queue, now, stopped = null }: { queue: readonly QueueRow[] | null; now?: Date; stopped?: ExpertAiStopped | null }) {
 	return (
 		<PhonePage title="Expert AI queue">
+			<ExpertAiStoppedView stopped={stopped} />
 			<p data-testid="queue-note" className="text-sm text-muted-foreground">
 				These are waiting to be asked. Asking happens on the Mac, in Chrome. This list is just for looking.
 			</p>
@@ -60,12 +63,13 @@ export function QueueView({ queue, now }: { queue: readonly QueueRow[] | null; n
 
 export function PhoneQueue() {
 	const [queue, setQueue] = useState<QueueRow[] | null>(null);
+	const [stopped, setStopped] = useState<ExpertAiStopped | null>(null);
 	useEffect(() => {
 		let live = true;
 		const load = () =>
 			fetch("/api/verify/queue", { cache: "no-store" })
-				.then((r) => (r.ok ? (r.json() as Promise<{ queue: QueueRow[] }>) : null))
-				.then((body) => { if (live && body) setQueue(body.queue); })
+				.then((r) => (r.ok ? (r.json() as Promise<{ queue: QueueRow[]; stopped?: ExpertAiStopped | null }>) : null))
+				.then((body) => { if (live && body) { setQueue(body.queue); setStopped(body.stopped ?? null); } })
 				.catch(() => { /* offline or restarting: the next refresh catches up */ });
 		void load();
 		const timer = setInterval(() => void load(), REFRESH_MS);
@@ -77,5 +81,5 @@ export function PhoneQueue() {
 			document.removeEventListener("visibilitychange", onVisible);
 		};
 	}, []);
-	return <QueueView queue={queue} />;
+	return <QueueView queue={queue} stopped={stopped} />;
 }

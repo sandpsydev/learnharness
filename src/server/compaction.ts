@@ -57,10 +57,10 @@ const SUMMARIZER_SYSTEM_PROMPT =
 /** The one-shot summary call: zero tools, one turn, text out. The engine
  *  is the chat's own conversation engine (owner ruling: the session's
  *  model writes its own summary). Injectable for tests. */
-export type Summarizer = (prompt: string, engine: PiEngine) => Promise<{ summary: string; usage: Usage }>;
+export type Summarizer = (prompt: string, engine: PiEngine, signal?: AbortSignal) => Promise<{ summary: string; usage: Usage }>;
 
 /** The production summarizer over the sub-agent seam. */
-async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ summary: string; usage: Usage }> {
+async function subagentSummarizer(prompt: string, engine: PiEngine, signal?: AbortSignal): Promise<{ summary: string; usage: Usage }> {
 	let usage: Usage = {
 		input: 0,
 		output: 0,
@@ -78,6 +78,7 @@ async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ s
 		prompt,
 		engine,
 		systemPrompt: SUMMARIZER_SYSTEM_PROMPT,
+		abortSignal: signal,
 		maxTurns: 1,
 		onUsage: (u) => {
 			usage = u;
@@ -114,16 +115,48 @@ export interface CompactionDeps {
 	systemPromptTokens: number;
 	/** Injectable summarizer (tests); default = the sub-agent one-shot. */
 	summarize?: Summarizer;
+	/** How long one summary may take (tests); default COMPACTION_LIMIT_MS. */
+	limitMs?: number;
 }
 
 // ─── the registry (module-global on globalThis, jobs.ts's pattern) ─────────
 
+/** Every message of the chat waits for a running summary, so one that never
+ *  answers must end. The history is untouched then, and the lesson goes on. */
+export const COMPACTION_LIMIT_MS = 4 * 60_000;
+/** After such a summary the chat does not wait for another one this long. */
+const COMPACTION_PAUSE_MS = 10 * 60_000;
+
 interface CompactionState {
 	inFlight: Map<string, Promise<void>>;
+	/** chatId → when its last summary ran out of time. */
+	timedOutAt?: Map<string, number>;
 }
 const g = globalThis as typeof globalThis & { __lhCompaction?: CompactionState };
 function state(): CompactionState {
 	return (g.__lhCompaction ??= { inFlight: new Map() });
+}
+
+function pausedAfterTimeout(chatId: string): boolean {
+	return Date.now() - (state().timedOutAt?.get(chatId) ?? -Infinity) < COMPACTION_PAUSE_MS;
+}
+
+/** The summary, or an error once the limit is up, also from a model call that ignores being aborted. */
+async function withinLimit(chatId: string, limitMs: number, run: (signal: AbortSignal) => ReturnType<Summarizer>): ReturnType<Summarizer> {
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const limit = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			(state().timedOutAt ??= new Map()).set(chatId, Date.now());
+			reject(new Error(`no summary after ${Math.round(limitMs / 1000)} s`));
+			controller.abort();
+		}, limitMs);
+	});
+	try {
+		return await Promise.race([run(controller.signal), limit]);
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 /** Is a compaction running for this chat? (The client status event's
@@ -226,7 +259,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	emit("compaction-changed", { chatId, running: true });
 	try {
 		const summarize = deps.summarize ?? subagentSummarizer;
-		const { summary, usage } = await summarize(prompt, deps.engine);
+		const { summary, usage } = await withinLimit(chatId, deps.limitMs ?? COMPACTION_LIMIT_MS, (signal) => summarize(prompt, deps.engine, signal));
 		const trimmed = summary.trim();
 		if (!trimmed) return; // an empty summary is a refusal artifact — leave the record honest
 
@@ -288,7 +321,7 @@ export async function ensureCompacted(deps: CompactionDeps, chatId: string): Pro
 	// injected summarizer.
 	if (process.env.NODE_ENV === "test" && !deps.summarize) return;
 	await awaitCompaction(chatId);
-	if (deps.canStart?.() === false) return;
+	if (deps.canStart?.() === false || pausedAfterTimeout(chatId)) return;
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
 	if (projectedContextTokens(record.messages, deps.systemPromptTokens) <= deps.thresholdTokens) return;
@@ -313,7 +346,7 @@ export async function ensureCompacted(deps: CompactionDeps, chatId: string): Pro
 export function kickCompaction(buildDeps: () => CompactionDeps | null, chatId: string): void {
 	if (state().inFlight.has(chatId)) return;
 	const deps = buildDeps();
-	if (!deps || deps.canStart?.() === false) return;
+	if (!deps || deps.canStart?.() === false || pausedAfterTimeout(chatId)) return;
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
 	if (projectedContextTokens(record.messages, deps.systemPromptTokens) <= deps.thresholdTokens) return;

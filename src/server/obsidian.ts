@@ -51,6 +51,8 @@ export const OBSIDIAN_DEBOUNCE_MS = 3000;
 /** A steady stream of changes still syncs at least this often. */
 export const OBSIDIAN_MAX_WAIT_MS = 20_000;
 export const OBSIDIAN_POLL_MS = 2000;
+/** After a problem (folder gone, a note that can't be read) the sync is tried again this often. */
+export const OBSIDIAN_RETRY_MS = 30_000;
 
 interface SyncState {
 	timer: ReturnType<typeof setTimeout> | undefined;
@@ -59,6 +61,8 @@ interface SyncState {
 	state: ObsidianStatus["state"];
 	problem: string | undefined;
 	lastSyncAt: string | undefined;
+	/** When a run last started, in ms (paces the retry after a problem). */
+	lastRunMs?: number;
 	lastReport: ObsidianSyncReport | undefined;
 	/** Where the last run put each session recap: chat id → path relative to the app folder. */
 	recapPaths: Map<string, string>;
@@ -207,6 +211,12 @@ export function createObsidianSync(deps: ObsidianSyncDeps) {
 		s.pendingSince = undefined;
 	}
 
+	/** Logged once per problem, not once per retry. */
+	function setProblem(problem: string | undefined): void {
+		if (problem && problem !== s.problem) console.warn("[obsidian] sync problem:", problem);
+		s.problem = problem;
+	}
+
 	/** Do the sync now. Never throws: a failure becomes the status the Settings page shows. */
 	function run(): ObsidianStatus {
 		clearPending();
@@ -217,6 +227,7 @@ export function createObsidianSync(deps: ObsidianSyncDeps) {
 			return status();
 		}
 		s.state = "syncing";
+		s.lastRunMs = deps.now().getTime();
 		try {
 			const vault = deps.makeVault(configured);
 			const scripts = deps.reviewStore.listScripts();
@@ -231,13 +242,16 @@ export function createObsidianSync(deps: ObsidianSyncDeps) {
 				deps.now(),
 			);
 			s.state = "idle";
-			s.problem = undefined;
-			s.lastReport = report;
+			const { unreadable = [], ...counts } = report;
+			const list = `${unreadable.slice(0, 3).join(", ")}${unreadable.length > 3 ? " and others" : ""}. LearnHarness will try again by itself.`;
+			if (unreadable.length === 0) setProblem(undefined);
+			else if (unreadable.length === 1) setProblem(`1 note couldn't be read, so it was left as it is: ${list}`);
+			else setProblem(`${unreadable.length} notes couldn't be read, so they were left as they are: ${list}`);
+			s.lastReport = counts;
 			s.lastSyncAt = deps.now().toISOString();
 		} catch (err) {
 			s.state = "error";
-			s.problem = err instanceof VaultError ? err.message : `Couldn't update the Obsidian notes: ${err instanceof Error ? err.message : String(err)}`;
-			console.warn("[obsidian] sync failed:", err);
+			setProblem(err instanceof VaultError ? err.message : `Couldn't update the Obsidian notes: ${err instanceof Error ? err.message : String(err)}`);
 		}
 		return status();
 	}
@@ -264,7 +278,12 @@ export function createObsidianSync(deps: ObsidianSyncDeps) {
 	function tick(): void {
 		const configured = vaultPath();
 		const sig = `${configured ?? ""}|${configured ? deps.revision() : ""}`;
-		if (sig === s.lastSig) return;
+		if (sig === s.lastSig) {
+			// Nothing changed here, but the vault may be readable again since the last try.
+			const due = s.timer === undefined && s.problem !== undefined && deps.now().getTime() - (s.lastRunMs ?? 0) >= OBSIDIAN_RETRY_MS;
+			if (configured !== null && due) run();
+			return;
+		}
 		s.lastSig = sig;
 		notify();
 	}

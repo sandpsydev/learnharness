@@ -36,7 +36,7 @@ export function statusLine(status: ObsidianStatus): string {
 		case "error":
 			return status.problem ?? "Something went wrong.";
 		case "idle":
-			return status.lastSyncAt ? "Up to date." : "On — the first update is on its way.";
+			return status.problem ?? (status.lastSyncAt ? "Up to date." : "On — the first update is on its way.");
 	}
 }
 

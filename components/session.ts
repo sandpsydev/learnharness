@@ -17,6 +17,11 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import type { ChatInput, LhMessage, QuestionAnswerData } from "@/src/core";
 import { SessionModel, type SessionState } from "@/components/session-core";
+import { useNotifyHub, useServerResync } from "@/components/server-events";
+import { COMPOSER, forgetBox, note, openChat, returnOrphans, sendFrom, settleArrived, unconfirmed } from "@/components/unsent-text";
+
+/** A live channel that opens this soon after the page has nothing to catch up on. */
+const FRESH_MS = 5_000;
 
 export interface UseChatSessionOptions {
 	chatId: string;
@@ -94,6 +99,88 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		window.dispatchEvent(new CustomEvent("lh:turn-state", { detail: { id: chatId, running } }));
 	}, [state.status, chatId]);
 
+	// UNSENT TEXT COMES BACK (unsent-text.ts): a typed message the server never
+	// confirmed goes back to its box, also when the learner has left. If only
+	// the confirmation was lost, the record shows the message: then the returned
+	// copy and the error go away.
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => { mountedRef.current = false; };
+	}, []);
+	const settle = useCallback((messages: readonly unknown[]): boolean => {
+		if (!settleArrived(chatId, messages)) return false;
+		if (unconfirmed(chatId).length === 0) model.clearError();
+		return true;
+	}, [chatId, model]);
+
+	/** Ask the server where this chat stands. A message that arrived without its confirmation is adopted here. */
+	const readChat = useCallback(async () => {
+		const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}`, { cache: "no-store" });
+		if (!res.ok) return null;
+		const now = (await res.json()) as { messages?: LhMessage[]; turnInFlight?: boolean; compacting?: boolean };
+		if (!mountedRef.current) return null;
+		const { status } = model.getState();
+		if (status !== "submitted" && status !== "streaming" && Array.isArray(now.messages) && settle(now.messages)) {
+			model.setMessages(now.messages);
+			if (now.turnInFlight) void model.resumeStream(false);
+		}
+		return now;
+	}, [chatId, model, settle]);
+
+	useEffect(() => openChat(chatId, () => void readChat().catch(() => { /* still offline: the reconnect asks */ })), [chatId, readChat]);
+	useEffect(() => {
+		// What the page was read with counts first: a message in it is not given back.
+		settle(model.getState().nativeMessages);
+		returnOrphans(chatId);
+	}, [chatId, model, settle]);
+	useEffect(() => void settle(model.getState().nativeMessages), [state.nativeMessages, model, settle]);
+
+	const deliver = useCallback(
+		(box: string, text: string, attempt: () => Promise<boolean>) => sendFrom(chatId, box, text, model.getState().nativeMessages, attempt),
+		[model, chatId],
+	);
+
+	const send = useCallback(
+		async (input: ChatInput, onAccepted?: () => void) => {
+			if (input.type === "thinking") return deliver(input.problemCallId, input.text, () => model.send(input));
+			if (input.type !== "text") return model.send(input, onAccepted);
+			if (!onAccepted) return deliver(COMPOSER, input.text, () => model.send(input));
+			// The opening message has its own way back (chat.tsx); only note that it may have arrived.
+			forgetBox(chatId, COMPOSER);
+			const accepted = await model.send(input, onAccepted);
+			if (!accepted) note(chatId, COMPOSER, input.text, 0, true);
+			return accepted;
+		},
+		[model, chatId, deliver],
+	);
+
+	// MISSED WHILE AWAY: turn events are not replayed, so after the channel
+	// reconnects (phone slept, tab was hidden, app restarted) ask once where
+	// this chat stands and announce it as the event that was missed. The
+	// chat's own turn handlers then attach or sync under their usual guards.
+	const hub = useNotifyHub();
+	const openedRef = useRef(hub?.opened() ?? false); // a chat opened later mounts on a live channel
+	const readAt = useRef(Date.now());
+	const openedHidden = useRef(typeof document !== "undefined" && document.visibilityState === "hidden");
+	useServerResync(() => {
+		const first = !openedRef.current;
+		openedRef.current = true;
+		// Just opened: the page has only now read the record. A tab opened in the
+		// background connects when it is first shown, which can be much later.
+		if (first && !openedHidden.current && Date.now() - readAt.current < FRESH_MS) return;
+		void readChat()
+			.then((now) => {
+				if (!now) return;
+				hub?.dispatch("compaction-changed", JSON.stringify({ chatId, running: now.compacting === true }));
+				// The dropped view's error is over once the server answers again; a
+				// message still waiting in its box keeps the reason it came back.
+				if (model.getState().status === "error" && unconfirmed(chatId).length === 0) model.clearError();
+				hub?.dispatch(now.turnInFlight ? "turn-started" : "turn-settled", JSON.stringify({ chatId }));
+			})
+			.catch(() => { /* gone again: the next reconnect asks */ });
+	});
+
 	// The reattach settled terminal → the sync-and-continue seam (chat.tsx).
 	const setReattachSettled = useCallback(
 		(fn: () => void) => {
@@ -102,9 +189,8 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		[model],
 	);
 
-	const send = useCallback((input: ChatInput, onAccepted?: () => void) => model.send(input, onAccepted), [model]);
 	const continueIfOwed = useCallback((record: readonly LhMessage[]) => void model.continueIfOwed(record), [model]);
-	const steer = useCallback((text: string) => void model.steer(text), [model]);
+	const steer = useCallback((text: string) => void deliver(COMPOSER, text.trim(), () => model.steer(text)), [model, deliver]);
 	const submitAnswer = useCallback(
 		(tool: string, toolCallId: string, output: QuestionAnswerData, questionKey?: string) =>
 			void model.submitAnswer(tool, toolCallId, output, questionKey),
@@ -115,8 +201,10 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		[model],
 	);
 	const dismissProblem = useCallback(
-		(problemCallId: string) => void model.dismissProblem(problemCallId),
-		[model],
+		(problemCallId: string) => void model.dismissProblem(problemCallId).then((skipped) => {
+			if (skipped) forgetBox(chatId, problemCallId); // an answer that failed to send no longer waits
+		}),
+		[model, chatId],
 	);
 	const questionDraft = useCallback((questionKey: string) => model.questionDraft(questionKey), [model]);
 	const saveQuestionDraft = useCallback((questionKey: string, draft: Parameters<SessionModel["saveQuestionDraft"]>[1]) => model.saveQuestionDraft(questionKey, draft), [model]);

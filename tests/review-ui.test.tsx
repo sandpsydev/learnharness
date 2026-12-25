@@ -62,6 +62,7 @@ describe("the Obsidian settings section", () => {
 		assert.match(statusLine({ ...base, state: "waiting" }), /updating in a moment/);
 		assert.match(statusLine({ ...base, state: "syncing" }), /Updating your notes/);
 		assert.match(statusLine({ ...base, state: "idle" }), /first update is on its way/);
+		assert.match(statusLine({ ...base, state: "idle", lastSyncAt: "2026-01-01T00:00:00Z", problem: "1 note couldn't be read" }), /couldn't be read/);
 		assert.equal(reportLine({ ...base, state: "idle" }), null);
 		assert.match(reportLine({ ...base, state: "idle", lastReport: { written: 0, unchanged: 3, moved: 0, removed: 2, salvaged: 1, skipped: 1, assets: 0, notes: 3 } })!, /2 removed · 1 kept with your own text · 1 left alone/);
 	});

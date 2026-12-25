@@ -39,6 +39,7 @@ import {
 	markAsked,
 	nextQueued,
 	noteExtensionContact,
+	noteExtensionStatus,
 	queueSnapshot,
 	receiveAnswer,
 	receiveHighlight,
@@ -213,6 +214,10 @@ export async function handleVerifyRequest(req: ApiRequest, ctx: ApiContext): Pro
 
 	if (req.method === "GET" && req.path === "/v1/queue") {
 		return reply(200, { ok: true, items: queueSnapshot() }, corsOrigin);
+	}
+
+	if (req.method === "POST" && req.path === "/v1/status") {
+		return fromOutcome(noteExtensionStatus(body), corsOrigin, () => ({ ok: true }));
 	}
 
 	if (req.method === "POST" && req.path === "/v1/highlights") {

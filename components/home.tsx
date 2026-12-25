@@ -17,6 +17,7 @@ import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { SessionStarter } from "@/components/start-session";
 import { StudyQueue } from "@/components/captures";
+import { ExpertAiStoppedNotice } from "@/components/expert-ai-stopped";
 import { ReviewPanel, useReview } from "@/components/review-panel";
 import type { TurnUsage } from "@/src/core";
 
@@ -236,6 +237,7 @@ export function Home({
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
 					{mode === "review" ? <ReviewPanel review={review} /> : null}
+					<ExpertAiStoppedNotice className="pointer-events-auto mb-2" />
 					<StudyQueue />
 					<ComposerActions
 						picker={(practiceProps.length > 0 || mode === "practice") && (

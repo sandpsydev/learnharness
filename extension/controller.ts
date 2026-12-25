@@ -144,9 +144,9 @@ export class ExtensionController {
   /** Nothing reached Expert AI: go back to how things were and leave the item queued. */
   private async stopCleanly(before: SessionState, result: PageResult, filled = false): Promise<never> {
     const what = filled ? "The question was filled in but never submitted (the draft was cleared)" : "Nothing was sent to Expert AI";
-    const next = result.signedOut ? "Sign in in the separate Expert AI window the extension opened (leave it open; the extension never signs in for you), then save extension settings to try again."
-      : result.hidden ? "Un-minimize or uncover the separate Expert AI window the extension opened (leave it open), then save extension settings to try again."
-      : filled ? "Fix what the page reported, then save extension settings to try again."
+    const next = result.signedOut ? "Sign in in the separate Expert AI window the extension opened (leave it open; the extension never signs in for you), then click Resume in the extension popup."
+      : result.hidden ? "Un-minimize or uncover the separate Expert AI window the extension opened (leave it open), then click Resume in the extension popup."
+      : filled ? "Fix what the page reported, then click Resume in the extension popup."
       : "If Expert AI asks you to sign in, sign in there, then click Ask in Expert AI again.";
     const notice = `${what} and the question is still queued. ${next} (${result.error ?? "The page was not ready."})`;
     await this.ports.write({ ...before, notice });
@@ -231,7 +231,7 @@ export class ExtensionController {
     const base: SessionState = { ...state, active: undefined, managedTabId: tab };
     if (count >= 2) {
       await this.ports.write(base);
-      throw new Error(`Nothing was sent to Expert AI: this question was cut off before Send was pressed a second time in a row (${why}). It is still queued and will not be asked again until you save extension settings.`);
+      throw new Error(`Nothing was sent to Expert AI: this question was cut off before Send was pressed a second time in a row (${why}). It is still queued and will not be asked again until you click Resume in the extension popup.`);
     }
     await this.ports.write({ ...base, notice: `An attempt was cut off before Send was pressed (${why}), so nothing was sent. The question is back in the queue and is being asked again.` });
   }
@@ -303,7 +303,7 @@ export class ExtensionController {
           return;
         }
         await this.ports.write({ ...current, automaticPaused: reason,
-          notice: `Automatic Expert AI paused. ${reason} After fixing the page or connection, save extension settings with automatic mode on to resume. Manual controls remain available.` });
+          notice: `Automatic Expert AI paused. ${reason} After fixing the page or connection, click Resume in the extension popup. Manual controls remain available.` });
       }
     });
   }

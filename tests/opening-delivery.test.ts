@@ -102,8 +102,7 @@ describe("new-session opening delivery acceptance", () => {
 			second.resolve(new Response("newer failure", { status: 503 }));
 			assert.equal(await newer, false);
 			assert.equal(m.getState().error?.message, "newer failure");
-			assert.deepEqual(m.getState().nativeMessages.map(message => message.content), ["newer text"],
-				"ordinary text retains its existing optimistic failure presentation");
+			assert.equal(m.getState().nativeMessages.length, 0, "a failed typed message goes back to its box, not into the chat");
 		});
 	}
 
@@ -121,7 +120,7 @@ describe("new-session opening delivery acceptance", () => {
 		assert.equal(await older, false);
 		assert.equal(m.status, "ready");
 		assert.equal(m.getState().error?.message, "newer failure");
-		assert.deepEqual(m.getState().nativeMessages.map(message => message.content), ["newer text"]);
+		assert.equal(m.getState().nativeMessages.length, 0);
 	});
 
 	it("a replacement reattach owns state instead of the older stopped opening POST", async () => {
@@ -168,7 +167,7 @@ describe("new-session opening delivery acceptance", () => {
 		assert.equal(m.getState().error, null);
 	});
 
-	it("a stopped ordinary text failure retains the pre-existing teardown behavior", async () => {
+	it("a stopped ordinary text failure stays quiet and does not leave the text looking sent", async () => {
 		const post = deferred<Response>();
 		const m = new SessionModel({ chatId: "c1", initialMessages: [], fetch: async () => post.promise });
 		const sending = m.send({ type: "text", text: "ordinary text" });
@@ -177,7 +176,7 @@ describe("new-session opening delivery acceptance", () => {
 		assert.equal(await sending, false);
 		assert.equal(m.status, "ready");
 		assert.equal(m.getState().error, null);
-		assert.deepEqual(m.getState().nativeMessages.map(message => message.content), ["ordinary text"]);
+		assert.equal(m.getState().nativeMessages.length, 0);
 	});
 
 	it("post-acceptance attachment failure remains accepted and does not resend input", async () => {

@@ -22,6 +22,7 @@ import { PATHS } from "../../config.ts";
 import type { LastQuiz, QuizHistoryEntry, QuizOutcome } from "../core/lesson-quiz.ts";
 import { isQuizOutcome } from "../core/lesson-quiz.ts";
 import type { QuizResultStore } from "../core/ports.ts";
+import { keepDamagedCopy, writeFileAtomic } from "./safe-file.ts";
 
 /** Not in config.ts PATHS (same convention as data/chat-folders.json). */
 const QUIZ_FILE = () => path.join(PATHS.data, "lesson-quiz.json");
@@ -83,9 +84,8 @@ function read(): QuizFile {
 
 function write(file: QuizFile): void {
 	fs.mkdirSync(PATHS.data, { recursive: true });
-	const tmp = `${QUIZ_FILE()}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, JSON.stringify(file, null, "\t"), "utf-8");
-	fs.renameSync(tmp, QUIZ_FILE());
+	keepDamagedCopy(QUIZ_FILE());
+	writeFileAtomic(QUIZ_FILE(), JSON.stringify(file, null, "\t"));
 }
 
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);

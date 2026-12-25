@@ -28,6 +28,7 @@ import {
 	cleanVerifyReferences,
 	VERIFY_LIMITS,
 	type CitationCheck,
+	type ExpertAiStopped,
 	type JobRecord,
 	type ResearchResult,
 	type VerifyAnswer,
@@ -56,6 +57,7 @@ const CROSSCHECK_BUDGET_MS = 25_000;
 
 interface LhVerifyGlobal {
 	__lhVerifyLastSeen?: string;
+	__lhVerifyExtension?: ExtensionReport;
 }
 
 /** The API calls this on every authenticated request. globalThis, because
@@ -66,6 +68,46 @@ export function noteExtensionContact(now: Date = new Date()): void {
 
 export function extensionLastSeen(): string | null {
 	return (globalThis as typeof globalThis & LhVerifyGlobal).__lhVerifyLastSeen ?? null;
+}
+
+/** What the extension last said about automatic asking (POST /v1/status). */
+export interface ExtensionReport {
+	automatic: boolean;
+	paused?: string;
+}
+
+export function noteExtensionStatus(body: unknown): VerifyOutcome<ExtensionReport> {
+	const { automatic, paused } = (body ?? {}) as { automatic?: unknown; paused?: unknown };
+	if (typeof automatic !== "boolean") return { ok: false, code: "invalid", message: '"automatic" must be true or false.' };
+	const reason = typeof paused === "string" ? paused.trim().slice(0, 1000) : "";
+	const report: ExtensionReport = { automatic, ...(reason ? { paused: reason } : {}) };
+	(globalThis as typeof globalThis & LhVerifyGlobal).__lhVerifyExtension = report;
+	return { ok: true, value: report };
+}
+
+/** A working extension checks in every minute; this long without one means it has stopped. */
+const SILENT_AFTER_MS = 10 * 60_000;
+
+/** Why waiting Expert AI questions are not going out, or null when nothing is
+ *  waiting or the extension is at work. `upMs` = how long the app has run: a
+ *  fresh start gives the extension time to check in. */
+export function expertAiStopped(now: Date = new Date(), upMs: number = process.uptime() * 1000): ExpertAiStopped | null {
+	const waiting = queueSnapshot().filter((e) => e.status === "queued").length;
+	if (waiting === 0) return null;
+	const { __lhVerifyLastSeen: seen, __lhVerifyExtension: report } = globalThis as typeof globalThis & LhVerifyGlobal;
+	const lastAnswerAt = stores.verifyStore
+		.listItems({ status: ["answered"] })
+		.reduce<string | undefined>((latest, i) => (i.answer && (!latest || i.answer.receivedAt > latest) ? i.answer.receivedAt : latest), undefined);
+	const stopped = (why: ExpertAiStopped["why"], reason?: string): ExpertAiStopped => ({
+		why,
+		waiting,
+		...(reason ? { reason } : {}),
+		...(lastAnswerAt ? { lastAnswerAt } : {}),
+	});
+	if (seen ? now.getTime() - Date.parse(seen) > SILENT_AFTER_MS : upMs > SILENT_AFTER_MS) return stopped("silent");
+	if (!seen || !report) return null;
+	if (!report.automatic) return stopped("off");
+	return report.paused ? stopped("paused", report.paused) : null;
 }
 
 // ─── the queue the extension serves ─────────────────────────────────────────

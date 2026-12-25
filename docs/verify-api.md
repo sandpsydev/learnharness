@@ -62,6 +62,19 @@ The questions waiting to be run, oldest first — `queued` ones, then `asked` on
 
 `prompt` is complete and self-contained: paste it as-is into a fresh Expert AI conversation. It contains no patient identifiers (the app refuses to queue any that look like one; the extension checks again before automatic sending).
 
+### `POST /v1/status`
+
+The extension says, once a minute, whether automatic asking is running. It keeps doing so while paused or switched off.
+
+```json
+{ "automatic": true, "paused": "Sign in to Expert AI yourself." }
+```
+
+- `automatic` — required, the on/off switch.
+- `paused` — optional, the plain-English reason automatic asking has stopped.
+
+Reply: `{ "ok": true }`. When questions are waiting and the extension is paused, switched off, or has not checked in for ten minutes, the app says so on the home screen (Mac and phone) and on the Expert AI queue. The report is kept in memory only.
+
 ### `POST /v1/queue/:id/asked`
 
 The extension has submitted the prompt, automatically or through a manual Ask. Marks the item `asked`. No body needed (`{}`).

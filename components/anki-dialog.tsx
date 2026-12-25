@@ -351,6 +351,8 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 	});
 	const draftId = useRef<string | null>(null);
 	const dirty = useRef(false);
+	/** The panel was closed: a save still on its way must not start trying again. */
+	const left = useRef(false);
 	/** Counts edits, so a save knows whether another came in while it was on its way. */
 	const edits = useRef(0);
 	/** The draft "Draft new ones instead" set aside: shown again if no new cards come. */
@@ -425,6 +427,7 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 		let cancelled = false;
 		draftId.current = null;
 		dirty.current = false;
+		left.current = false;
 		previous.current = null;
 		setDraft(null);
 		setNotice(null);
@@ -437,8 +440,8 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 				const res = await fetch(`/api/anki/drafts?originKey=${encodeURIComponent(originKey)}`);
 				if (res.ok) {
 					const { drafts } = (await res.json()) as { drafts: AnkiDraft[] };
-					const reusable = drafts.find(
-						// A failed draft with cards counts only while it is the newest: an older one was already redone.
+					const reusable = drafts.filter((d) => d.status !== "error" || d.cards.length > 0).find(
+						// A failed draft counts only while it is the newest: an older one was already redone.
 						(d, i) => d.status === "generating" || ((d.status === "ready" || i === 0) && d.cards.some((c) => c.push?.status !== "added")),
 					);
 					if (reusable && !cancelled) {
@@ -465,7 +468,7 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 		const timer = setInterval(() => {
 			void fetch(`/api/anki/drafts/${id}`)
 				.then((r) => (r.ok ? (r.json() as Promise<{ draft: AnkiDraft }>) : null))
-				.then((body) => body && adopt(body.draft))
+				.then((body) => body && draftId.current === id && adopt(body.draft))
 				.catch(() => undefined);
 		}, POLL_MS);
 		return () => clearInterval(timer);
@@ -498,6 +501,7 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 			setAskLeave(false);
 			return true;
 		}
+		if (left.current) return false; // closed without these changes: stop trying
 		if (edits.current > 0) dirty.current = true;
 		setUnsaved(`Your latest changes aren’t saved yet. ${problem}${retry ? " It will keep trying while this is open." : ""}`);
 		if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -506,6 +510,7 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 	}, []);
 
 	const scheduleSave = useCallback(() => {
+		left.current = false;
 		dirty.current = true;
 		edits.current++;
 		if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -523,6 +528,7 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 		}
 		if (saveTimer.current) clearTimeout(saveTimer.current);
 		dirty.current = false;
+		left.current = true;
 		onClose();
 	}, [askLeave, onClose, save]);
 

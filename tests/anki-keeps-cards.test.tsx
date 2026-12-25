@@ -209,6 +209,26 @@ describe("a limit part of the way through a long lesson", () => {
 		assert.notEqual((pushed as { code?: string }).code, "not_ready");
 	});
 
+	it("stay in reach when asking for new ones fails, and a late answer about the failed try changes nothing", async () => {
+		const now = new Date().toISOString();
+		const cut = { id: "ank_cut1", originKey: "session:chat_one", origin: ORIGIN, title: "Made-up lesson", status: "error" as const, activity: "failed", error: "Stopped.", createdAt: now, updatedAt: now };
+		faux.setResponses([cards("One?")]);
+		assert.ok((await service.start(ORIGIN)).ok);
+		await settled();
+		const made = store.list()[0]!;
+		store.save({ ...made, ...cut, id: made.id, originKey: made.originKey, createdAt: "2026-01-01T00:00:00.000Z" });
+		await open();
+		assert.deepEqual(fronts(), ["One?"]);
+		faux.setResponses([refuse, refuse, refuse, refuse]);
+		await press("anki-redraft");
+		await settled();
+		await wait(1700);
+		assert.deepEqual(fronts(), ["One?"]);
+		await shut();
+		await open();
+		assert.deepEqual(fronts(), ["One?"], "reopened: the same cards, not a new run");
+	});
+
 	it("an old failed draft does not come back once a newer one was made", async () => {
 		lesson = LONG;
 		faux.setResponses([cards("Part one?"), refuse, refuse, refuse, refuse, refuse]);

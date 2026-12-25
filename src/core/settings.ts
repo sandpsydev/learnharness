@@ -159,6 +159,8 @@ export interface ProviderKeyMissing {
  * (the label prefix varies by provider). */
 const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
 const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
+/** Why a background helper on a signed-out ChatGPT ended. */
+export const CHATGPT_SIGNED_OUT = "ChatGPT is not connected — connect it in Settings → Providers or pick another model";
 /** A model saved through a sign-in the app no longer offers. */
 const SIGN_IN_REMOVED_TAIL = "sign-in has been removed from the app — pick another model";
 export function providerKeyMissing(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {

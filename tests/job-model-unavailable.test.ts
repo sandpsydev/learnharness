@@ -12,7 +12,7 @@ process.env.LH_DATA_DIR = path.join(directory, "data");
 process.env.LH_AUTH_FILE = path.join(directory, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}", { mode: 0o600 });
 const { stores } = await import("../src/server/stores.ts");
-const { piEngineForSpec } = await import("../src/agent/models.ts");
+const { ModelNotListedError, piEngineForSpec } = await import("../src/agent/models.ts");
 const { createJobRunner } = await import("../src/agent/subagents/runner.ts");
 after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
@@ -34,15 +34,17 @@ test("a helper whose model list has not loaded yet loads it once and then runs, 
 	const chat = stores.chatStore.createChat("Made-up session");
 	const job = stores.jobStore.createJob({ kind: "visual", chatId: chat.id, toolCallId: "made-up-call" });
 	let loaded = false, loads = 0, keyChecks = 0;
-	const runner = createJobRunner({
+	const deps = {
 		chatStore: stores.chatStore, jobStore: stores.jobStore, deliver: async () => {},
-		engineFor: () => { if (!loaded) throw new Error("list not loaded"); return { model: { provider: "chatgpt" } }; },
-		reloadModels: async () => { loads++; await new Promise((resolve) => setTimeout(resolve, 20)); loaded = true; },
+		engineFor: () => { if (!loaded) throw new ModelNotListedError("chatgpt", "made-up-model"); return { model: { provider: "chatgpt" } }; },
+		reloadModels: async () => { loads++; await new Promise((resolve) => setTimeout(resolve, 20)); loaded = true; return "ready"; },
 		// Reaching the key check means the engine was found; refusing there keeps the test offline.
 		providerKeyMissing: () => { keyChecks++; return { error: "stopped by the test", code: "provider_key_missing", provider: "chatgpt", slots: [] }; },
-	} as never);
+	} as never;
+	const runner = createJobRunner(deps);
 	const first = runner.runJob(job.id, { title: "Made-up", brief: "Made-up" } as never);
 	await runner.runJob(job.id); // the recovery sweep looks again meanwhile
+	await createJobRunner(deps).runJob(job.id); // and so may another copy of this module (Next dev)
 	assert.equal(stores.jobStore.getJob(job.id)!.status, "running", "not failed while the list is loading");
 	await first;
 	assert.equal(loads, 1); assert.equal(keyChecks, 1);

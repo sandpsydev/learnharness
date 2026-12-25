@@ -123,6 +123,16 @@ function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
 	return supported[0] ?? "off";
 }
 
+/** The provider's list has no such model. For ChatGPT the list may only be not loaded yet. */
+export class ModelNotListedError extends Error {
+	readonly provider: string;
+	constructor(provider: string, id: string) {
+		super(`${provider} catalog has no model ${id}`);
+		this.name = "ModelNotListedError";
+		this.provider = provider;
+	}
+}
+
 /** The production engine for a RESOLVED spec (model slots wave,
  *  2026-09-20): provider-aware catalog lookup + thinking clamp. The API
  *  key is resolved by pi-ai itself from the environment per request (the
@@ -139,7 +149,7 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 	const permitImages = (value: Model<Api>): Model<Api> => ({ ...value, input: ["text", "image"] });
 	const model = custom && registeredModel ? permitImages(registeredModel) : registeredModel;
 	if (!model) {
-		throw new Error(`${spec.provider} catalog has no model ${spec.id}`);
+		throw new ModelNotListedError(spec.provider, spec.id);
 	}
 	// UNSET level → the baked default order (first entry the model
 	// supports); SET level → pi's native nearest-clamp (model swaps keep

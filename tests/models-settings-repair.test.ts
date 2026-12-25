@@ -30,18 +30,20 @@ const replacement = { provider: "openrouter", id: "z-ai/glm-5.3-flash" };
 const slots: ModelSlotName[] = ["strong", "cheap", "vision"];
 const initial: ModelsSettings = Object.fromEntries(slots.map((slot) => [slot, { model: signedIn, thinkingLevel: "high" }]));
 let connected = false, revision = 0, leases = 0, modelRequests = 0;
+let hold: Promise<void> | null = null, listFailure: "empty" | "reject" | null = null;
 function snapshot() {
 	return {
 		epoch: revision, authorityRevision: revision, revision,
 		status: { available: true, pending: false, allowBackgroundUse: true, activeId: connected ? "fixture-account" : null, accounts: connected ? [{ id: "fixture-account", email: "fixture@example.invalid", connected: true, planEnabled: true }] : [], error: null },
 		accountId: connected ? "fixture-account" : null,
-		models: connected ? [{ id: native.id, name: "Fixture model" }] : [],
+		models: connected && listFailure !== "empty" ? [{ id: native.id, name: "Fixture model" }] : [],
 	};
 }
 Object.defineProperty(process, "send", { configurable: true, value: (message: { id: string; op: string }, callback?: () => void) => {
-	modelRequests++;
 	if (message.op !== "models") { leases++; throw new Error("No credential lease expected"); }
-	queueMicrotask(() => (process.emit as (event: string, value: unknown) => boolean)("message", { channel: "lh:chatgpt", id: message.id, op: message.op, ok: true, value: snapshot() }));
+	modelRequests++;
+	const failed = listFailure === "reject";
+	void (hold ?? Promise.resolve()).then(() => (process.emit as (event: string, value: unknown) => boolean)("message", { channel: "lh:chatgpt", id: message.id, op: message.op, ...(failed ? { ok: false, error: "fixture list failure" } : { ok: true, value: snapshot() }) }));
 	callback?.(); return true;
 } });
 async function connection(value: boolean) { connected = value; revision++; await refreshConnectionCatalog("chatgpt"); }
@@ -178,8 +180,71 @@ test("a restarting helper joins a model list already being loaded instead of can
 test("a restarting helper still gets the list when a newer request replaces its own", async () => {
 	connected = true; revision++;
 	const helper = loadConnectionCatalog();
+	let release = () => {};
+	hold = new Promise<void>((resolve) => { release = resolve; });
 	const page = refreshConnectionCatalog();
-	await helper;
+	await new Promise((resolve) => setTimeout(resolve, 10)); // the helper's own, replaced request has answered by now
+	hold = null; release();
+	assert.equal(await helper, "ready");
 	assert.equal(piEngineForSpec(signedIn).model.id, signedIn.id);
 	await page;
+});
+
+test("a restarting helper asks again when the request it joined was voided by an account change", async () => {
+	connected = true; revision++;
+	let release = () => {};
+	hold = new Promise<void>((resolve) => { release = resolve; });
+	const page = refreshConnectionCatalog();
+	hold = null; revision++;
+	const { models: _models, accountId: _accountId, status, ...stamp } = snapshot();
+	(process.emit as (event: string, value: unknown) => boolean)("message", { channel: "lh:chatgpt", kind: "state", stamp, status, invalidate: "all" });
+	const helper = loadConnectionCatalog();
+	release();
+	assert.equal(await helper, "ready");
+	await page;
+});
+
+test("the loader tells a list that could not be loaded from a real sign-out", async () => {
+	connected = true; revision++; listFailure = "empty";
+	assert.equal(await loadConnectionCatalog(), "unavailable", "offline: the account is connected but the list is empty");
+	listFailure = "reject"; revision++;
+	assert.equal(await loadConnectionCatalog(), "unavailable", "the request itself failed");
+	listFailure = null; connected = false; revision++;
+	assert.equal(await loadConnectionCatalog(), "signed-out");
+});
+
+// Through the app's own recovery path: the sweep, the chat handler's wiring and the job runner.
+test("after a restart an interrupted helper waits out a failed list load, then runs", { timeout: 15000 }, async () => {
+	await import("../src/server/chat-handler.ts");
+	const { recoverStaleJobs, setTurnRunner } = await import("../src/server/jobs.ts");
+	const { stores } = await import("../src/server/stores.ts");
+	setTurnRunner(async () => 200); // the finished job wakes the lesson; no teacher runs here
+	const sweep = () => { (globalThis as { __lhWakePipeline?: { lastSweepAt: number } }).__lhWakePipeline!.lastSweepAt = 0; recoverStaleJobs(); };
+	const until = async (done: () => boolean) => { while (!done()) await new Promise((resolve) => setTimeout(resolve, 5)); };
+	const chat = stores.chatStore.createChat("Made-up session");
+	const job = stores.jobStore.createJob({ kind: "visual", chatId: chat.id, toolCallId: "made-up-call" });
+	connected = true; revision++; listFailure = "empty"; modelRequests = 0;
+	const before = leases;
+	sweep();
+	await until(() => stores.jobStore.getJob(job.id)!.activity === "waiting for the ChatGPT connection");
+	assert.equal(stores.jobStore.getJob(job.id)!.status, "running", "a connection failure must not end it");
+	assert.equal(leases, before);
+	listFailure = null;
+	sweep();
+	await until(() => leases > before);
+	assert.equal(modelRequests, 2, "one list request for each look");
+	await until(() => stores.jobStore.getJob(job.id)!.status !== "running");
+	assert.doesNotMatch(stores.jobStore.getJob(job.id)!.error ?? "", /has no model|not connected/, "it got as far as using the model");
+	leases = before;
+});
+
+test("after a restart a helper ends with a clear reason when ChatGPT was signed out", { timeout: 15000 }, async () => {
+	const { recoverStaleJobs } = await import("../src/server/jobs.ts");
+	const { stores } = await import("../src/server/stores.ts");
+	const chat = stores.chatStore.createChat("Made-up session");
+	const job = stores.jobStore.createJob({ kind: "visual", chatId: chat.id, toolCallId: "made-up-call" });
+	(globalThis as { __lhWakePipeline?: { lastSweepAt: number } }).__lhWakePipeline!.lastSweepAt = 0;
+	recoverStaleJobs();
+	while (stores.jobStore.getJob(job.id)!.status === "running") await new Promise((resolve) => setTimeout(resolve, 5));
+	assert.equal(stores.jobStore.getJob(job.id)!.error, "ChatGPT is not connected — connect it in Settings → Providers or pick another model");
 });

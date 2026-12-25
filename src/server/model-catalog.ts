@@ -21,14 +21,14 @@ import { clampThinkingLevel, getSupportedThinkingLevels, type Api, type Model } 
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { piModels } from "../agent/models.ts";
 import { customProviderAvailable } from "./custom-provider.ts";
-import { chatGPTConnected, chatGPTModel, chatGPTModels, loadChatGPTModels, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
+import { chatGPTConnected, chatGPTModel, chatGPTModels, loadChatGPTModels, refreshChatGPTModels, type ChatGPTListState } from "../agent/chatgpt-bridge.ts";
 
 export async function refreshConnectionCatalog(provider?: string): Promise<void> {
 	if (provider && provider !== "chatgpt") return;
 	await refreshChatGPTModels(subscriptionCapableModels());
 }
 /** For background work: fill an empty list without cancelling a refresh the page has under way. */
-export async function loadConnectionCatalog(): Promise<void> { await loadChatGPTModels(subscriptionCapableModels()); }
+export function loadConnectionCatalog(): Promise<ChatGPTListState> { return loadChatGPTModels(subscriptionCapableModels()); }
 function subscriptionCapableModels(): Model<"openai-responses">[] {
 	return piModels().getModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses");
 }

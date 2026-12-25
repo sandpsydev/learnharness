@@ -11,8 +11,8 @@ interface Pending { op: string; resolve: (v: unknown) => void; reject: (e: Error
 interface BridgeState {
  status: ChatGPTStatus; stamp: Stamp; models: Model<"openai-responses">[]; catalogAccount: string | null;
  pending: Map<string, Pending>; controllers: Map<AbortController, boolean>; listeners: Set<() => void>; counter: number; catalogRequest: number;
- /** The newest list request still under way. */
- refreshing?: Promise<void>;
+ /** The newest list request still under way, and its catalogRequest number. */
+ refreshing?: { request: Promise<void>; sequence: number };
 }
 const key = Symbol.for("lh.chatgpt.bridge");
 const unavailable = (): ChatGPTStatus => ({ available: false, pending: false, allowBackgroundUse: true, activeId: null, accounts: [], error: null });
@@ -116,20 +116,25 @@ export async function chatGPTDenial(scope: AdmissionScope | undefined, controlle
 /** Preserve account order; unknown capabilities/windows are never fabricated. */
 export function refreshChatGPTModels(supported: Model<"openai-responses">[]): Promise<void> {
  const state = bridge();
- const request = requestChatGPTModels(state, supported).finally(() => { if (state.refreshing === request) state.refreshing = undefined; });
- state.refreshing = request;
+ const request = requestChatGPTModels(state, supported).finally(() => { if (state.refreshing?.request === request) state.refreshing = undefined; });
+ state.refreshing = { request, sequence: state.catalogRequest };
  return request;
 }
+/** "unavailable" = could not be loaded just now (offline, paused, timed out): worth another try later. */
+export type ChatGPTListState = "ready" | "signed-out" | "unavailable";
 /** Fill an empty list. A newer request makes an older one's answer void, so
- * this joins one already under way, and looks again if that one was replaced. */
-export async function loadChatGPTModels(supported: Model<"openai-responses">[]): Promise<void> {
+ * this joins one already under way, and looks again if that one was voided. */
+export async function loadChatGPTModels(supported: Model<"openai-responses">[]): Promise<ChatGPTListState> {
  const state = bridge();
  for (let attempt = 0; attempt < 3 && state.models.length === 0; attempt++) {
-  const request = state.refreshing ?? refreshChatGPTModels(supported);
-  const sequence = state.catalogRequest;
+  if (!runtimeConnected()) return "signed-out";
+  if (!state.refreshing) void refreshChatGPTModels(supported);
+  const { request, sequence } = state.refreshing!;
   await request;
-  if (sequence === state.catalogRequest) return; // a real answer, even an empty one
+  if (sequence === state.catalogRequest) break;
  }
+ if (state.models.length > 0) return "ready";
+ return state.status.available && !chatGPTConnected() ? "signed-out" : "unavailable";
 }
 async function requestChatGPTModels(state: BridgeState, supported: Model<"openai-responses">[]): Promise<void> {
  if (!runtimeConnected()) { clearCatalog(state); return; }

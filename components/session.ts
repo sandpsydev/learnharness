@@ -19,7 +19,12 @@ import type { ChatInput, LhMessage, QuestionAnswerData } from "@/src/core";
 import { SessionModel, type SessionState } from "@/components/session-core";
 import { useNotifyHub, useServerResync } from "@/components/server-events";
 import { readDraft, saveDraft } from "@/components/draft-storage";
-import { COMPOSER, countSent, unsentText, withUnsent } from "@/components/unsent-text";
+import { boxKey, COMPOSER, countSent, giveBack, hasArrived, setUnconfirmed, takeBack, unconfirmed, withoutSent } from "@/components/unsent-text";
+
+/** After a failed send, how long until the chat is asked whether it arrived after all. */
+const ASK_AFTER_MS = 1_500;
+/** A live channel that opens this soon after the page has nothing to catch up on. */
+const FRESH_MS = 5_000;
 
 export interface UseChatSessionOptions {
 	chatId: string;
@@ -97,25 +102,90 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		window.dispatchEvent(new CustomEvent("lh:turn-state", { detail: { id: chatId, running } }));
 	}, [state.status, chatId]);
 
+	// UNSENT TEXT COMES BACK (unsent-text.ts): a typed message the server never
+	// confirmed goes back to its box, also when the learner has left. If only
+	// the confirmation was lost, the record shows the message: then the returned
+	// copy and the error go away.
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => { mountedRef.current = false; };
+	}, []);
+	const settleArrived = useCallback((messages: readonly unknown[]): boolean => {
+		const waiting = unconfirmed(chatId);
+		const left = waiting.filter((u) => !hasArrived(messages, u));
+		if (left.length === waiting.length) return false;
+		setUnconfirmed(chatId, left);
+		for (const u of waiting) if (!left.includes(u)) takeBack(boxKey(chatId, u.box), u.text);
+		if (left.length === 0) model.clearError();
+		return true;
+	}, [chatId, model]);
+	useEffect(() => void settleArrived(model.getState().nativeMessages), [state.nativeMessages, model, settleArrived]);
+
+	/** Ask the server where this chat stands. A message that arrived without its confirmation is adopted here. */
+	const readChat = useCallback(async () => {
+		const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}`, { cache: "no-store" });
+		if (!res.ok) return null;
+		const now = (await res.json()) as { messages?: LhMessage[]; turnInFlight?: boolean; compacting?: boolean };
+		if (!mountedRef.current) return null;
+		const { status } = model.getState();
+		if (status !== "submitted" && status !== "streaming" && Array.isArray(now.messages) && settleArrived(now.messages)) {
+			if (now.turnInFlight) void model.resumeStream(false);
+			else model.setMessages(now.messages);
+		}
+		return now;
+	}, [chatId, model, settleArrived]);
+
+	const deliver = useCallback(async (box: string, text: string, attempt: () => Promise<boolean>) => {
+		const seen = countSent(model.getState().nativeMessages, box, text);
+		const key = boxKey(chatId, box);
+		// What came back earlier and is part of this send no longer waits.
+		setUnconfirmed(chatId, unconfirmed(chatId).filter((u) => u.box !== box || !text.includes(u.text)));
+		saveDraft(key, withoutSent(readDraft(key), text));
+		const delivered = await attempt();
+		if (delivered) return true;
+		setUnconfirmed(chatId, [...unconfirmed(chatId), { box, text, seen }]);
+		giveBack(key, text);
+		setTimeout(() => {
+			if (mountedRef.current) void readChat().catch(() => { /* still offline: the reconnect asks */ });
+		}, ASK_AFTER_MS);
+		return false;
+	}, [model, chatId, readChat]);
+
+	const send = useCallback(
+		async (input: ChatInput, onAccepted?: () => void) => {
+			if (input.type === "thinking") return deliver(input.problemCallId, input.text, () => model.send(input));
+			if (input.type !== "text") return model.send(input, onAccepted);
+			if (!onAccepted) return deliver(COMPOSER, input.text, () => model.send(input));
+			// The opening message has its own way back (chat.tsx); only note that it may have arrived.
+			const accepted = await model.send(input, onAccepted);
+			if (!accepted) setUnconfirmed(chatId, [...unconfirmed(chatId), { box: COMPOSER, text: input.text, seen: 0 }]);
+			return accepted;
+		},
+		[model, chatId, deliver],
+	);
+
 	// MISSED WHILE AWAY: turn events are not replayed, so after the channel
 	// reconnects (phone slept, tab was hidden, app restarted) ask once where
 	// this chat stands and announce it as the event that was missed. The
 	// chat's own turn handlers then attach or sync under their usual guards.
 	const hub = useNotifyHub();
 	const openedRef = useRef(hub?.opened() ?? false); // a chat opened later mounts on a live channel
+	const readAt = useRef(Date.now());
+	const openedHidden = useRef(typeof document !== "undefined" && document.visibilityState === "hidden");
 	useServerResync(() => {
-		if (!openedRef.current) {
-			openedRef.current = true; // the first open: the page has just read the record
-			return;
-		}
-		void fetch(`/api/chats/${encodeURIComponent(chatId)}`, { cache: "no-store" })
-			.then((r) => (r.ok ? (r.json() as Promise<{ turnInFlight?: boolean; compacting?: boolean }>) : null))
+		const first = !openedRef.current;
+		openedRef.current = true;
+		// Just opened: the page has only now read the record. A tab opened in the
+		// background connects when it is first shown, which can be much later.
+		if (first && !openedHidden.current && Date.now() - readAt.current < FRESH_MS) return;
+		void readChat()
 			.then((now) => {
-				if (!now || !mountedRef.current) return;
+				if (!now) return;
 				hub?.dispatch("compaction-changed", JSON.stringify({ chatId, running: now.compacting === true }));
 				// The dropped view's error is over once the server answers again; a
 				// message still waiting in its box keeps the reason it came back.
-				if (model.getState().status === "error" && !unsentRef.current) model.clearError();
+				if (model.getState().status === "error" && unconfirmed(chatId).length === 0) model.clearError();
 				hub?.dispatch(now.turnInFlight ? "turn-started" : "turn-settled", JSON.stringify({ chatId }));
 			})
 			.catch(() => { /* gone again: the next reconnect asks */ });
@@ -129,49 +199,6 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		[model],
 	);
 
-	// UNSENT TEXT COMES BACK: a typed message the server never confirmed goes
-	// back to the composer. If only the confirmation was lost, the message
-	// shows up in the record later: then the returned copy and the error
-	// banner go away. The opening prompt (onAccepted) has its own restore path.
-	// Practice thinking goes back to its problem's box the same way.
-	const unsentRef = useRef<{ box: string; text: string; seen: number } | null>(null);
-	const mountedRef = useRef(true);
-	useEffect(() => {
-		mountedRef.current = true;
-		return () => {
-			mountedRef.current = false;
-			unsentText.clear(COMPOSER);
-		};
-	}, []);
-	const deliver = useCallback(async (box: string, text: string, attempt: () => Promise<boolean>) => {
-		const seen = countSent(model.getState().nativeMessages, box, text);
-		unsentRef.current = null;
-		const delivered = await attempt();
-		if (!delivered && mountedRef.current) {
-			unsentRef.current = { box, text, seen };
-			unsentText.giveBack(box, text);
-		} else if (!delivered) {
-			// The learner left before the send failed: it waits as that box's draft.
-			const key = box === COMPOSER ? `chat:${chatId}` : `practice:${box}`;
-			saveDraft(key, withUnsent(readDraft(key), text));
-		}
-		return delivered;
-	}, [model, chatId]);
-	useEffect(() => {
-		const unsent = unsentRef.current;
-		if (!unsent || countSent(state.nativeMessages, unsent.box, unsent.text) <= unsent.seen) return;
-		unsentRef.current = null;
-		unsentText.arrived(unsent.box, unsent.text);
-		model.clearError();
-	}, [state.nativeMessages, model]);
-
-	const send = useCallback(
-		(input: ChatInput, onAccepted?: () => void) =>
-			input.type === "text" && !onAccepted ? deliver(COMPOSER, input.text, () => model.send(input))
-			: input.type === "thinking" ? deliver(input.problemCallId, input.text, () => model.send(input))
-			: model.send(input, onAccepted),
-		[model, deliver],
-	);
 	const continueIfOwed = useCallback((record: readonly LhMessage[]) => void model.continueIfOwed(record), [model]);
 	const steer = useCallback((text: string) => void deliver(COMPOSER, text.trim(), () => model.steer(text)), [model, deliver]);
 	const submitAnswer = useCallback(

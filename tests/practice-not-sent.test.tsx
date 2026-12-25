@@ -16,7 +16,7 @@ Object.assign(dom.window, {
 });
 Object.assign(globalThis, { window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
 const { PracticeDock } = await import("../components/practice-dock.tsx");
-const { unsentText } = await import("../components/unsent-text.ts");
+const { giveBack, takeBack } = await import("../components/unsent-text.ts");
 const { saveDraft } = await import("../components/draft-storage.ts");
 
 const input = { statement: "Why does the pain move?", options: { A: "Visceral", B: "Somatic", C: "Referred", D: "Colic", E: "None" } };
@@ -41,10 +41,10 @@ it("comes back as typed with the reason, and clears again if it had arrived afte
 	assert.deepEqual(sent, ["the peritoneum is somatic"]);
 	assert.equal(dock.field(), "");
 	assert.equal(kept.size, 0, "a submitted thought is no longer a draft");
-	await act(async () => unsentText.giveBack("p1", sent[0]!));
+	await act(async () => giveBack("practice:p1", sent[0]!));
 	assert.equal(dock.field(), "the peritoneum is somatic");
 	assert.match(dock.hint(), /Not sent/);
-	await act(async () => unsentText.arrived("p1", sent[0]!));
+	await act(async () => takeBack("practice:p1", sent[0]!));
 	assert.equal(dock.field(), "");
 	assert.doesNotMatch(dock.hint(), /Not sent/);
 	await dock.close();
@@ -52,7 +52,16 @@ it("comes back as typed with the reason, and clears again if it had arrived afte
 
 it("another problem's text never lands here", async () => {
 	const dock = await mount("p2");
-	await act(async () => unsentText.giveBack("p1", "for the other problem"));
+	await act(async () => giveBack("practice:p1", "for the other problem"));
 	assert.equal(dock.field(), "");
+	await dock.close();
+});
+
+it("a claimed answer that failed while the box was closed comes back as an option and a thought", async () => {
+	kept.clear();
+	giveBack("practice:p3", "Claimed answer: B. Somatic\n\nYour thinking:\nit localises");
+	const dock = await mount("p3");
+	assert.equal(dock.field(), "it localises");
+	assert.equal(dock.button().disabled, false);
 	await dock.close();
 });

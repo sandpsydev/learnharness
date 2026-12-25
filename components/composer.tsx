@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { Hint } from "@/components/ui/hint";
 import { PathInput } from "@/components/path-input";
 import { useSavedDraft } from "@/components/saved-draft";
-import { applyNote, COMPOSER, useUnsentNote } from "@/components/unsent-text";
+import { boxKey, COMPOSER } from "@/components/unsent-text";
 
 /**
  * The chat composer — content row ONLY (the persistent rounded shell lives in
@@ -44,7 +44,7 @@ export function enterAction(state: {
  *  no session yet, and its text outlives the send, so it keeps none. */
 function draftKey(): string | null {
 	const id = /^\/chat\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname)?.[1];
-	return id && id !== "new" ? `chat:${id}` : null;
+	return id && id !== "new" ? boxKey(id, COMPOSER) : null;
 }
 
 export function Composer({
@@ -88,7 +88,6 @@ export function Composer({
 }) {
 	// A pasted screenshot that could not be attached: say why, above the input.
 	const [attachNotice, setAttachNotice] = useState("");
-	useUnsentNote(COMPOSER, (n) => onChange(applyNote(value, n)));
 	useSavedDraft(draftKey, value, onChange);
 	const act = () => {
 		const action = enterAction({ busy, canSend, nextProblem });

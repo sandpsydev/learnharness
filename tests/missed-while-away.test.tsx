@@ -82,6 +82,7 @@ it("clears a dropped view's error, but keeps the reason beside a message that ne
 });
 
 it("a message that fails after the learner left the chat waits there as a draft", async () => {
+	kept.clear();
 	const page = await mount({ turnInFlight: false, compacting: false });
 	let fail!: (e: Error) => void;
 	globalThis.fetch = (() => new Promise((_, reject) => { fail = reject; })) as typeof globalThis.fetch;

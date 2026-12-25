@@ -8,7 +8,7 @@ import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { PathInput } from "@/components/path-input";
 import { useSavedDraft } from "@/components/saved-draft";
-import { useUnsentNote, withUnsent } from "@/components/unsent-text";
+import { boxKey, THINKING_MARK, withoutSent, withUnsent } from "@/components/unsent-text";
 import { cn } from "@/lib/utils";
 import { PracticeOptionList } from "@/components/practice-options";
 import { practiceOptionsOf, type PracticeOptionLetter } from "@/src/core";
@@ -66,24 +66,37 @@ export function PracticeDock({ problemCallId, input, expanded, onExpand, onSubmi
 		thinkingRef.current = v;
 		setThinking(v);
 	};
-	useSavedDraft(() => `practice:${problemCallId}`, thinking, write);
-	// A submission that did not go through comes back as it was typed, with
-	// its option; one that turns out to have arrived is cleared again.
-	const lastRef = useRef<{ sent: string; thinking: string; selected: PracticeOptionLetter | null } | null>(null);
 	const [notSent, setNotSent] = useState(false);
-	useUnsentNote(problemCallId, (n) => {
-		const last = lastRef.current?.sent === n.text ? lastRef.current : { sent: n.text, thinking: n.text, selected: null };
-		setNotSent(!n.arrived);
-		if (n.arrived) {
-			if (thinkingRef.current === last.thinking) {
-				write("");
-				setSelected(null);
+	const claim = (letter: PracticeOptionLetter) => `Claimed answer: ${letter}. ${options?.[letter]}`;
+	/** A submission as it was made: the option picked and the thinking typed. */
+	const split = (sent: string) => {
+		const at = sent.indexOf(THINKING_MARK);
+		const answer = at < 0 ? sent : sent.slice(0, at);
+		const picked = (Object.keys(options ?? {}) as PracticeOptionLetter[]).find((letter) => claim(letter) === answer) ?? null;
+		return picked ? { picked, thinking: at < 0 ? "" : sent.slice(at + THINKING_MARK.length) } : { picked, thinking: sent };
+	};
+	// What is typed is kept on this device. A submission that did not go through
+	// comes back with its option; one that turns out to have arrived goes again.
+	useSavedDraft(
+		() => boxKey("", problemCallId),
+		thinking,
+		(kept) => {
+			const back = split(kept);
+			write(back.thinking);
+			if (back.picked) setSelected(back.picked);
+		},
+		(n) => {
+			setNotSent(!n.arrived);
+			const back = split(n.text);
+			if (n.arrived) {
+				write(withoutSent(thinkingRef.current, n.text));
+				if (!thinkingRef.current) setSelected(null);
+				return;
 			}
-			return;
-		}
-		if (last.thinking) write(withUnsent(thinkingRef.current, last.thinking));
-		setSelected((now) => now ?? last.selected);
-	});
+			if (back.thinking) write(withUnsent(thinkingRef.current, back.thinking));
+			setSelected((now) => now ?? back.picked);
+		},
+	);
 
 	useDictationTarget(
 		useCallback(
@@ -100,10 +113,9 @@ export function PracticeDock({ problemCallId, input, expanded, onExpand, onSubmi
 	const submit = () => {
 		if (compactionRunning) return;
 		const text = thinkingRef.current.trim();
-		const answer = options && selected ? `Claimed answer: ${selected}. ${options[selected]}` : null;
+		const answer = options && selected ? claim(selected) : null;
 		if (!answer && text.length === 0) return;
-		const sent = answer ? `${answer}${text ? `\n\nYour thinking:\n${text}` : ""}` : text;
-		lastRef.current = { sent, thinking: text, selected: answer ? selected : null };
+		const sent = answer ? `${answer}${text ? `${THINKING_MARK}${text}` : ""}` : text;
 		setNotSent(false);
 		write("");
 		setSelected(null);

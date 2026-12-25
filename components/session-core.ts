@@ -806,6 +806,7 @@ export class SessionModel {
 						if (typeof refusal?.error === "string" && refusal.error.length > 0) message = refusal.error;
 					} catch { /* Non-envelope failures keep their original text. */ }
 				}
+				if (input.type === "answer" && message.includes("targets no pending question")) message = "This question was already answered or skipped, maybe on another device. Reload to see it.";
 				throw new Error(message);
 			}
 			accepted = true;
@@ -913,7 +914,7 @@ export class SessionModel {
 	 * durable record wins: the error surfaces, the record-changed sync
 	 * (or any later refetch) replaces the optimistic append with truth. */
 	async dismissQuestion(toolCallId: string, answer: QuestionAnswerData, questionKey?: string): Promise<void> {
-		if (!this.readyRef) return;
+		if (!this.readyRef && this.statusValue !== "error") return; // a failed send leaves the question skippable
 		const subject = pendingQuestionOf([...this.base, ...this.tail]);
 		if (questionKey !== undefined && (subject?.key !== questionKey || subject.toolCallId !== toolCallId)) return;
 		const tool = pendingCallTool([...this.base, ...this.tail], toolCallId) ?? "quiz";
@@ -927,6 +928,10 @@ export class SessionModel {
 				body: JSON.stringify({ input: { type: "dismiss", toolCallId, answer } }),
 			});
 			if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
+			if (this.statusValue === "error") {
+				this.setError(null);
+				this.setStatus("ready");
+			}
 		} catch (err) {
 			this.setError((err as Error).message);
 		}
@@ -937,7 +942,7 @@ export class SessionModel {
 	 *  the SILENT route persists it (no turn, no wake). The composer
 	 *  returns; the conclude synthesis rides the user's next input. */
 	async dismissProblem(problemCallId: string): Promise<void> {
-		if (!this.readyRef) return;
+		if (!this.readyRef && this.statusValue !== "error") return; // a failed send leaves the question skippable
 		this.mutate(() => {
 			this.tail = [...this.tail, { ...newProblemDismissedMarker(problemCallId), id: localId() }];
 		});
@@ -948,6 +953,10 @@ export class SessionModel {
 				body: JSON.stringify({ input: { type: "dismiss-problem", problemCallId } }),
 			});
 			if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
+			if (this.statusValue === "error") {
+				this.setError(null);
+				this.setStatus("ready");
+			}
 		} catch (err) {
 			this.setError((err as Error).message);
 		}

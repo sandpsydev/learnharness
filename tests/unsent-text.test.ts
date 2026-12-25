@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { SessionModel } from "../components/session-core.ts";
-import { applyNote, COMPOSER, countSent, unsentText, withUnsent } from "../components/unsent-text.ts";
+import { COMPOSER, countSent, THINKING_MARK, withoutSent, withUnsent } from "../components/unsent-text.ts";
 import { newThinkingMessage, newUserMessage } from "../src/core/native-messages.ts";
 
 const offline = (async () => { throw new TypeError("Failed to fetch"); }) as typeof globalThis.fetch;
@@ -67,15 +67,38 @@ describe("putting the text back", () => {
 		assert.equal(countSent(messages, COMPOSER, "never sent"), 0);
 	});
 
-	it("waits for a composer that is not on screen, and forgets it if the message arrived meanwhile", () => {
-		unsentText.giveBack(COMPOSER, "first");
-		assert.deepEqual(unsentText.get(COMPOSER), { text: "first", arrived: false });
-		unsentText.arrived(COMPOSER, "first");
-		assert.equal(unsentText.get(COMPOSER), null);
+	it("takes only its own copy back out when the message did arrive", () => {
+		assert.equal(withoutSent("first", "first"), "");
+		assert.equal(withoutSent("first\nand more", "first"), "and more");
+		assert.equal(withoutSent("earlier\nfirst", "first"), "earlier");
+		assert.equal(withoutSent("first, reworded", "first"), "first, reworded");
+		assert.equal(withoutSent("my reason", `Claimed answer: B. Somatic${THINKING_MARK}my reason`), "");
+	});
+});
+
+describe("a question that is already closed", () => {
+	const quiz = { role: "assistant", id: "a1", content: [{ type: "toolCall", id: "q1", name: "quiz", arguments: { question: "Q", options: [] } }], stopReason: "toolUse", timestamp: 1 };
+	const answer = { dontKnow: true } as never;
+
+	it("can be skipped after an answer failed to send", async () => {
+		let online = false;
+		const asked: string[] = [];
+		const model = new SessionModel({ chatId: "chat_x", initialMessages: [quiz as never], fetch: (async (url: string) => {
+			if (!online) throw new TypeError("Failed to fetch");
+			asked.push(String(url));
+			return Response.json({ ok: true });
+		}) as typeof globalThis.fetch });
+		await model.send({ type: "answer", toolCallId: "q1", answer });
+		assert.equal(model.status, "error");
+		online = true;
+		await model.dismissQuestion("q1", answer);
+		assert.deepEqual(asked, ["/api/chats/chat_x/dismiss"]);
+		assert.equal(model.getState().error, null);
 	});
 
-	it("takes an untouched copy back out when the message did arrive, but never edited text", () => {
-		assert.equal(applyNote("first", { text: "first", arrived: true }), "");
-		assert.equal(applyNote("first, and more", { text: "first", arrived: true }), "first, and more");
+	it("says so in plain words when another device answered first", async () => {
+		const model = new SessionModel({ chatId: "chat_x", initialMessages: [quiz as never], fetch: (async () => Response.json({ error: "answer input targets no pending question call" }, { status: 400 })) as typeof globalThis.fetch });
+		await model.send({ type: "answer", toolCallId: "q1", answer });
+		assert.match(model.getState().error?.message ?? "", /already answered or skipped/);
 	});
 });

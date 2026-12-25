@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createNotifyHub, HIDDEN_RELEASE_MS, keepConnected, REOPEN_MS, wireSource, type NotifySource } from "../components/server-events.tsx";
+import { createNotifyHub, HIDDEN_RELEASE_MS, keepConnected, openEventsChannel, REOPEN_MS, wireSource, type NotifySource } from "../components/server-events.tsx";
 
 /** A source the test drives by hand — recordable, closable, honest. */
 function fakeSource() {
@@ -170,4 +170,29 @@ describe("staying connected only while the page can be seen", () => {
 		t.mock.timers.tick(REOPEN_MS);
 		assert.equal(p.sources.length, 2);
 	});
+});
+
+it("a real channel the browser has given up on is reported dead; one it is still retrying is not", () => {
+	class FakeEventSource {
+		static CLOSED = 2;
+		static last: FakeEventSource;
+		readyState = 0;
+		onerror: (() => void) | null = null;
+		constructor() { FakeEventSource.last = this; }
+		close() {}
+		addEventListener() {}
+	}
+	const real = globalThis.EventSource;
+	globalThis.EventSource = FakeEventSource as never;
+	try {
+		let dead = 0;
+		openEventsChannel().onDead?.(() => { dead++; });
+		FakeEventSource.last.onerror?.();
+		assert.equal(dead, 0);
+		FakeEventSource.last.readyState = 2;
+		FakeEventSource.last.onerror?.();
+		assert.equal(dead, 1);
+	} finally {
+		globalThis.EventSource = real;
+	}
 });

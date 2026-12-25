@@ -68,11 +68,12 @@ describe("desktop standalone payload", () => {
 	});
 
 	it("accepts a clean payload and is idempotent", () => {
-		withPayload(({ run }) => {
+		withPayload(({ root, run }) => {
 			for (let i = 0; i < 2; i++) {
 				const result = run();
 				assert.equal(result.status, 0, String(result.stderr));
 				assert.match(String(result.stdout), /server payload ready/);
+				assert.equal(fs.readFileSync(path.join(root, STANDALONE, "server.js"), "utf8").match(/HOSTNAME \|\|= "127\.0\.0\.1"/g)?.length, 1);
 			}
 		});
 	});
@@ -95,11 +96,12 @@ describe("desktop standalone payload", () => {
 			assert.equal(result.status, 1);
 			assert.match(String(result.stderr), /REFUSING.*loose-notes\.txt/);
 		});
-		withPayload(({ root, run }) => {
+		withPayload(({ root, write, run }) => {
+			write(path.join("electron", "main.cjs")); // in the project, but not in the build
 			fs.rmSync(path.join(root, STANDALONE, "electron"), { recursive: true });
 			const result = run();
 			assert.equal(result.status, 1);
-			assert.match(String(result.stderr), /missing from the trace: electron\//);
+			assert.match(String(result.stderr), /missing from the trace: electron\/main\.cjs/);
 		});
 	});
 

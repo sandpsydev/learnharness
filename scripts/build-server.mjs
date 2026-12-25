@@ -98,7 +98,7 @@ for (const asset of [
 	}
 }
 
-const missing = missingFiles(STANDALONE);
+const missing = missingFiles(ROOT, STANDALONE);
 if (missing.length > 0) {
 	console.error(`[build-server] missing from the trace: ${missing.join(", ")}`);
 	process.exit(1);

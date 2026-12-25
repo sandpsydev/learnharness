@@ -12,6 +12,8 @@ const PRIVATE = [
 	"data/chats/chat.json", "data/library/book/book.pdf", "nested/data/private.json", "auth.json",
 	"chatgpt-credentials.json", "chatgpt-credentials.json.tmp-1", ".env", ".env.local", ".fresh-data/auth.json",
 	"loose-notes.txt", "debug.log", "dist/old.app/x", "src/agent/notes.txt", "electron-notes.txt",
+	// Inside a folder the server does read from.
+	"electron/auth.json", "electron/data/chat.json", "src/agent/prompts/teacher/my-notes.txt", "src/agent/image-processing/x.log",
 ];
 const NEEDED = [
 	"package.json", "LICENSE", "electron/main.cjs", "src/agent/system-prompt.md", "src/agent/prompts/teacher/20-teaching.md",
@@ -70,13 +72,15 @@ describe("the check at the end of npm run build", () => {
 	const out = path.join(".next", "standalone");
 	const seed = () => {
 		write(path.join("scripts", "standalone-files.mjs"), fs.readFileSync(new URL("../scripts/standalone-files.mjs", import.meta.url), "utf8"));
+		for (const file of NEEDED) write(file);
 		for (const file of [...NEEDED, "server.js", "public/a.png"]) write(path.join(out, file));
 	};
 	const run = () => spawnSync(process.execPath, [path.join(root, "scripts", "standalone-files.mjs")], { encoding: "utf8", timeout: 10_000 });
 
 	it("runs as part of npm run build", () => {
-		const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: { build: string } };
+		const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
 		assert.equal(pkg.scripts.build, "next build && node scripts/standalone-files.mjs");
+		assert.match(pkg.scripts["desktop:dist"] ?? "", /npm run build && /);
 	});
 
 	it("fails and removes the output for every private file, and leaves the original alone", () => {
@@ -98,6 +102,7 @@ describe("the check at the end of npm run build", () => {
 		const result = run();
 		assert.equal(result.status, 0, result.stderr);
 		assert.deepEqual(unexpectedFiles(path.join(root, out)), []);
+		assert.match(fs.readFileSync(path.join(root, out, "server.js"), "utf8"), /^process\.env\.HOSTNAME \|\|= "127\.0\.0\.1"/);
 		for (const name of [".env", ".env.production"]) {
 			assert.equal(fs.existsSync(path.join(root, out, name)), false, name);
 			assert.ok(fs.existsSync(path.join(root, name)), name);
@@ -109,7 +114,7 @@ describe("the check at the end of npm run build", () => {
 		fs.rmSync(path.join(root, out, "electron"), { recursive: true });
 		const result = run();
 		assert.equal(result.status, 1);
-		assert.match(result.stderr, /missing files the server reads: electron\//);
+		assert.match(result.stderr, /missing files the server reads: electron\/main\.cjs/);
 	});
 });
 

@@ -19,23 +19,34 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** Project files the built server reads while it runs. A trailing slash means the whole folder. */
+/**
+ * Project files the built server reads while it runs. By file type, never a whole
+ * folder, so a private file saved inside one of these folders stays out as well.
+ */
 export const RUNTIME_FILES = [
 	"package.json",
 	"LICENSE",
 	"src/agent/system-prompt.md",
-	"src/agent/prompts/",
-	"src/agent/image-processing/", // the image worker, started by path
-	"electron/", // the browser helper is started with the output folder as its app
+	"src/agent/prompts/**/*.md",
+	"src/agent/image-processing/*.mjs", // the image worker, started by path
+	"src/agent/image-processing/LICENSE",
+	"electron/*.cjs", // the browser helper is started with the output folder as its app
 ];
-/** What Next and build-server.mjs put there themselves. */
-const BUILD_FILES = ["node_modules/", ".next/", "server.js", "public/"];
+/** Filled by Next and build-server.mjs, not from the project's own files. */
+const BUILD_FOLDERS = ["node_modules/", ".next/", "public/"];
 
-const allowed = (relative, rules) => rules.some((rule) => (rule.endsWith("/") ? relative.startsWith(rule) : relative === rule));
-const slashes = (file) => file.replaceAll("\\", "/");
+const listed = (relative) => RUNTIME_FILES.some((rule) => path.posix.matchesGlob(relative, rule));
+/** Could this folder (ending in "/") hold a listed file? */
+const leadsToListed = (folder) => RUNTIME_FILES.some((rule) => {
+	const fixed = rule.split("*")[0];
+	return fixed.startsWith(folder) || (rule.includes("**") && folder.startsWith(fixed));
+});
 
 /** May this project file (path relative to the project folder) be copied into the build? */
-export const isRuntimeFile = (relative) => allowed(slashes(relative), [...RUNTIME_FILES, "node_modules/", ".next/"]);
+export function isRuntimeFile(relative) {
+	const file = relative.replaceAll("\\", "/");
+	return file.startsWith("node_modules/") || file.startsWith(".next/") || listed(file);
+}
 
 /**
  * One trace list without the files `keep` refuses. `fileHashes` runs parallel to
@@ -76,27 +87,29 @@ export function filterTraces({ projectDir, distDir }) {
 	}
 }
 
-/** Everything in a finished output folder that has no business there (folders end with "/"). */
-export function unexpectedFiles(standaloneDir) {
-	const rules = [...RUNTIME_FILES, ...BUILD_FILES];
-	const found = [];
+/** Sort a folder's files into listed and not; a folder that can hold no listed file is named once, not opened. */
+function sortFiles(root) {
+	const wanted = [];
+	const others = [];
 	const visit = (folder) => {
-		for (const entry of fs.readdirSync(path.join(standaloneDir, folder), { withFileTypes: true })) {
+		for (const entry of fs.readdirSync(path.join(root, folder), { withFileTypes: true })) {
 			const relative = `${folder}${entry.name}`;
-			if (!entry.isDirectory()) {
-				if (!allowed(relative, rules)) found.push(relative);
-			} else if (rules.includes(`${relative}/`)) {
-				// The whole folder is allowed.
-			} else if (rules.some((rule) => rule.startsWith(`${relative}/`))) visit(`${relative}/`);
-			else found.push(`${relative}/`);
+			if (!entry.isDirectory()) (listed(relative) ? wanted : others).push(relative);
+			else if (leadsToListed(`${relative}/`)) visit(`${relative}/`);
+			else others.push(`${relative}/`);
 		}
 	};
 	visit("");
-	return found.sort();
+	return { wanted, others: others.sort() };
 }
 
-/** The allowed files that are missing: they reach the build only through the trace lists. */
-export const missingFiles = (standaloneDir) => RUNTIME_FILES.filter((file) => !fs.existsSync(path.join(standaloneDir, file)));
+/** Everything in a finished output folder that has no business there (folders end with "/"). */
+export const unexpectedFiles = (standaloneDir) =>
+	sortFiles(standaloneDir).others.filter((name) => name !== "server.js" && !BUILD_FOLDERS.includes(name));
+
+/** Listed project files that did not reach the output: they get there only through the trace lists. */
+export const missingFiles = (projectDir, standaloneDir) =>
+	sortFiles(projectDir).wanted.filter((file) => !fs.existsSync(path.join(standaloneDir, file)));
 
 const LOCAL_ONLY = 'process.env.HOSTNAME ||= "127.0.0.1"; // This computer only, unless HOSTNAME says otherwise.\n';
 
@@ -112,7 +125,8 @@ export function listenLocallyByDefault(standaloneDir) {
 }
 
 function main() {
-	const standalone = path.resolve(import.meta.dirname, "..", ".next", "standalone");
+	const root = path.resolve(import.meta.dirname, "..");
+	const standalone = path.join(root, ".next", "standalone");
 	// Next copies these two on purpose, after the trace lists. `npm start` reads the
 	// originals in the project folder; the desktop app and phone mode never use them.
 	for (const name of [".env", ".env.production"]) fs.rmSync(path.join(standalone, name), { force: true });
@@ -126,7 +140,7 @@ function main() {
 		console.error("    If the server really reads one of these, add it to RUNTIME_FILES in scripts/standalone-files.mjs.");
 		process.exit(1);
 	}
-	const missing = missingFiles(standalone);
+	const missing = missingFiles(root, standalone);
 	if (missing.length > 0) {
 		console.error(`[standalone-files] the build is missing files the server reads: ${missing.join(", ")}`);
 		process.exit(1);

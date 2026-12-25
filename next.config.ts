@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { NextConfig } from "next";
 import { filterTraces } from "./scripts/standalone-files.mjs";
 
@@ -13,6 +15,9 @@ const nextConfig: NextConfig = {
 	// The manual copies the docs require — public/ and .next/static — are
 	// done by scripts/build-server.mjs.
 	output: "standalone",
+	// Without this, Next takes a parent folder with its own lockfile as the root (an
+	// unzipped copy inside another project) and builds a differently shaped output.
+	outputFileTracingRoot: path.dirname(fileURLToPath(import.meta.url)),
 	// The excludes below never reach Next's startup trace (instrumentation), which
 	// copied data/ and sign-in files into the output. This hook runs before Next
 	// copies anything and keeps only the project files the server reads.

@@ -20,7 +20,7 @@ process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
 Object.defineProperty(process, "connected", { configurable: true, value: true });
 
 const { piModels, piEngineForSpec } = await import("../src/agent/models.ts");
-const { modelCatalog, refreshConnectionCatalog, validateModelsSettings } = await import("../src/server/model-catalog.ts");
+const { loadConnectionCatalog, modelCatalog, refreshConnectionCatalog, validateModelsSettings } = await import("../src/server/model-catalog.ts");
 const { readSettings: readSettingsRecord, writeSettings: writeSettingsRecord } = await import("../src/store/settings.ts");
 const { PUT } = await import("../app/api/settings/[section]/route.ts");
 const { clampThinkingLevel, normalizeContext } = await import("@earendil-works/pi-ai");
@@ -29,7 +29,7 @@ const signedIn = { provider: "chatgpt", id: native.id };
 const replacement = { provider: "openrouter", id: "z-ai/glm-5.3-flash" };
 const slots: ModelSlotName[] = ["strong", "cheap", "vision"];
 const initial: ModelsSettings = Object.fromEntries(slots.map((slot) => [slot, { model: signedIn, thinkingLevel: "high" }]));
-let connected = false, revision = 0, leases = 0;
+let connected = false, revision = 0, leases = 0, modelRequests = 0;
 function snapshot() {
 	return {
 		epoch: revision, authorityRevision: revision, revision,
@@ -39,6 +39,7 @@ function snapshot() {
 	};
 }
 Object.defineProperty(process, "send", { configurable: true, value: (message: { id: string; op: string }, callback?: () => void) => {
+	modelRequests++;
 	if (message.op !== "models") { leases++; throw new Error("No credential lease expected"); }
 	queueMicrotask(() => (process.emit as (event: string, value: unknown) => boolean)("message", { channel: "lh:chatgpt", id: message.id, op: message.op, ok: true, value: snapshot() }));
 	callback?.(); return true;
@@ -162,4 +163,23 @@ test("retained selections remain unavailable at runtime, with no API-key fallbac
 	} finally {
 		if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key;
 	}
+});
+
+test("a restarting helper joins a model list already being loaded instead of cancelling it", async () => {
+	connected = true; revision++; modelRequests = 0;
+	const page = refreshConnectionCatalog();
+	await loadConnectionCatalog();
+	assert.equal(modelRequests, 1, "the page's own request was not replaced");
+	assert.equal(piEngineForSpec(signedIn).model.id, signedIn.id);
+	await page;
+	assert(modelCatalog().models.some((model) => model.provider === "chatgpt"), "the page still gets its list");
+});
+
+test("a restarting helper still gets the list when a newer request replaces its own", async () => {
+	connected = true; revision++;
+	const helper = loadConnectionCatalog();
+	const page = refreshConnectionCatalog();
+	await helper;
+	assert.equal(piEngineForSpec(signedIn).model.id, signedIn.id);
+	await page;
 });

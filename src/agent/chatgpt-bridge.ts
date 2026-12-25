@@ -11,6 +11,8 @@ interface Pending { op: string; resolve: (v: unknown) => void; reject: (e: Error
 interface BridgeState {
  status: ChatGPTStatus; stamp: Stamp; models: Model<"openai-responses">[]; catalogAccount: string | null;
  pending: Map<string, Pending>; controllers: Map<AbortController, boolean>; listeners: Set<() => void>; counter: number; catalogRequest: number;
+ /** The newest list request still under way. */
+ refreshing?: Promise<void>;
 }
 const key = Symbol.for("lh.chatgpt.bridge");
 const unavailable = (): ChatGPTStatus => ({ available: false, pending: false, allowBackgroundUse: true, activeId: null, accounts: [], error: null });
@@ -112,8 +114,24 @@ export async function chatGPTDenial(scope: AdmissionScope | undefined, controlle
  return !chatGPTBackgroundAllowed() ? "background" : "other";
 }
 /** Preserve account order; unknown capabilities/windows are never fabricated. */
-export async function refreshChatGPTModels(supported: Model<"openai-responses">[]): Promise<void> {
+export function refreshChatGPTModels(supported: Model<"openai-responses">[]): Promise<void> {
  const state = bridge();
+ const request = requestChatGPTModels(state, supported).finally(() => { if (state.refreshing === request) state.refreshing = undefined; });
+ state.refreshing = request;
+ return request;
+}
+/** Fill an empty list. A newer request makes an older one's answer void, so
+ * this joins one already under way, and looks again if that one was replaced. */
+export async function loadChatGPTModels(supported: Model<"openai-responses">[]): Promise<void> {
+ const state = bridge();
+ for (let attempt = 0; attempt < 3 && state.models.length === 0; attempt++) {
+  const request = state.refreshing ?? refreshChatGPTModels(supported);
+  const sequence = state.catalogRequest;
+  await request;
+  if (sequence === state.catalogRequest) return; // a real answer, even an empty one
+ }
+}
+async function requestChatGPTModels(state: BridgeState, supported: Model<"openai-responses">[]): Promise<void> {
  if (!runtimeConnected()) { clearCatalog(state); return; }
  const sequence = ++state.catalogRequest;
  try {

@@ -84,6 +84,10 @@ export interface JobRunnerDeps {
 	 *  EMPTY → undefined; runJob then refuses the spawn honestly instead
 	 *  of guessing a model. */
 	engineFor?: (role: ModelRole) => PiEngine | undefined;
+	/** Load the sign-in's model list. After a restart it is empty until asked
+	 *  for, so a model that cannot be found is looked up once more after this
+	 *  before the job is ended. Absent = no second look. */
+	reloadModels?: () => Promise<void>;
 	/** The search seam (search port wave, 2026-09-20): resolves the LIVE
 	 *  provider fresh per job — server/search.ts composition injected by
 	 *  the wiring; null = honestly unavailable (the researcher's web_search
@@ -203,7 +207,11 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		figure: (jobId, engine, input, loop) => runFigureJob(jobId, engine, input, loop),
 	};
 
-	async function runJob(jobId: string, input?: JobToolInput): Promise<void> {
+	/** Jobs waiting for the model list: the recovery sweep must not start them twice. */
+	const loadingModels = new Set<string>();
+
+	async function runJob(jobId: string, input?: JobToolInput, modelsReloaded = false): Promise<void> {
+		if (loadingModels.has(jobId)) return;
 		const job = jobStore.getJob(jobId);
 		if (!job) {
 			console.error(`[job ${jobId}] not found — nothing to run`);
@@ -266,6 +274,12 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			return;
 		}
 		if ("unavailable" in engine) {
+			if (!modelsReloaded && deps.reloadModels) {
+				loadingModels.add(jobId);
+				try { await deps.reloadModels(); }
+				finally { loadingModels.delete(jobId); }
+				return runJob(jobId, input, true);
+			}
 			console.info(`[job ${jobId}] refused — ${engine.unavailable}`);
 			await refuse(engine.unavailable);
 			return;
@@ -589,7 +603,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		}
 	}
 
-	return { runJob };
+	return { runJob: (jobId, input) => runJob(jobId, input) };
 }
 
 // ─── module-level pure helpers ──────────────────────────────────────────────

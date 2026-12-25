@@ -27,3 +27,24 @@ test("a helper model that cannot be built ends its job and tells the teacher", {
 	assert.match(ended.error ?? "", /no model made-up-model/);
 	assert.equal(delivered.length, 1);
 });
+
+test("a helper whose model list has not loaded yet loads it once and then runs, never twice", { timeout: 5000 }, async () => {
+	// After a restart the ChatGPT list is empty until something asks for it, and
+	// recovery re-runs interrupted helpers before that.
+	const chat = stores.chatStore.createChat("Made-up session");
+	const job = stores.jobStore.createJob({ kind: "visual", chatId: chat.id, toolCallId: "made-up-call" });
+	let loaded = false, loads = 0, keyChecks = 0;
+	const runner = createJobRunner({
+		chatStore: stores.chatStore, jobStore: stores.jobStore, deliver: async () => {},
+		engineFor: () => { if (!loaded) throw new Error("list not loaded"); return { model: { provider: "chatgpt" } }; },
+		reloadModels: async () => { loads++; await new Promise((resolve) => setTimeout(resolve, 20)); loaded = true; },
+		// Reaching the key check means the engine was found; refusing there keeps the test offline.
+		providerKeyMissing: () => { keyChecks++; return { error: "stopped by the test", code: "provider_key_missing", provider: "chatgpt", slots: [] }; },
+	} as never);
+	const first = runner.runJob(job.id, { title: "Made-up", brief: "Made-up" } as never);
+	await runner.runJob(job.id); // the recovery sweep looks again meanwhile
+	assert.equal(stores.jobStore.getJob(job.id)!.status, "running", "not failed while the list is loading");
+	await first;
+	assert.equal(loads, 1); assert.equal(keyChecks, 1);
+	assert.equal(stores.jobStore.getJob(job.id)!.error, "stopped by the test");
+});

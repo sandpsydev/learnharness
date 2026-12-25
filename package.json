@@ -80,7 +80,10 @@
 		"zod": "^4.4.3"
 	},
 	"overrides": {
-		"katex": "$katex"
+		"katex": "$katex",
+		"electron-updater": {
+			"semver": "^7.8.6"
+		}
 	},
 	"devDependencies": {
 		"@next/eslint-plugin-next": "^16.5.3",

@@ -98,6 +98,19 @@ export function unexpectedFiles(standaloneDir) {
 /** The allowed files that are missing: they reach the build only through the trace lists. */
 export const missingFiles = (standaloneDir) => RUNTIME_FILES.filter((file) => !fs.existsSync(path.join(standaloneDir, file)));
 
+const LOCAL_ONLY = 'process.env.HOSTNAME ||= "127.0.0.1"; // This computer only, unless HOSTNAME says otherwise.\n';
+
+/**
+ * Next's generated server.js listens on every network address when HOSTNAME is
+ * unset. The app has no login, so started by hand it must stay on this computer.
+ * The desktop app and phone mode already set HOSTNAME themselves.
+ */
+export function listenLocallyByDefault(standaloneDir) {
+	const file = path.join(standaloneDir, "server.js");
+	const source = fs.readFileSync(file, "utf8");
+	if (!source.startsWith(LOCAL_ONLY)) fs.writeFileSync(file, LOCAL_ONLY + source);
+}
+
 function main() {
 	const standalone = path.resolve(import.meta.dirname, "..", ".next", "standalone");
 	// Next copies these two on purpose, after the trace lists. `npm start` reads the
@@ -118,6 +131,7 @@ function main() {
 		console.error(`[standalone-files] the build is missing files the server reads: ${missing.join(", ")}`);
 		process.exit(1);
 	}
+	listenLocallyByDefault(standalone);
 	console.log("[standalone-files] build output checked: only listed project files are in it.");
 }
 

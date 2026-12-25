@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import nextConfig from "../next.config.ts";
-import { filterTrace, filterTraces, isRuntimeFile, unexpectedFiles } from "../scripts/standalone-files.mjs";
+import { filterTrace, filterTraces, isRuntimeFile, listenLocallyByDefault, unexpectedFiles } from "../scripts/standalone-files.mjs";
 
 const PRIVATE = [
 	"data/chats/chat.json", "data/library/book/book.pdf", "nested/data/private.json", "auth.json",
@@ -110,5 +110,17 @@ describe("the check at the end of npm run build", () => {
 		const result = run();
 		assert.equal(result.status, 1);
 		assert.match(result.stderr, /missing files the server reads: electron\//);
+	});
+});
+
+describe("a server started by hand", () => {
+	it("listens on this computer only unless HOSTNAME is set, and is changed once", () => {
+		write("server.js", "console.log(process.env.HOSTNAME || '0.0.0.0')\n");
+		listenLocallyByDefault(root);
+		listenLocallyByDefault(root);
+		const start = (env: Record<string, string>) => spawnSync(process.execPath, [path.join(root, "server.js")], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", ...env } as unknown as NodeJS.ProcessEnv }).stdout.trim();
+		assert.equal(start({}), "127.0.0.1");
+		assert.equal(start({ HOSTNAME: "0.0.0.0" }), "0.0.0.0");
+		assert.equal(fs.readFileSync(path.join(root, "server.js"), "utf8").match(/HOSTNAME \|\|=/g)?.length, 1);
 	});
 });

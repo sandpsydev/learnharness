@@ -12,7 +12,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { missingFiles, unexpectedFiles } from "./standalone-files.mjs";
+import { listenLocallyByDefault, missingFiles, unexpectedFiles } from "./standalone-files.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const STANDALONE = path.join(ROOT, ".next", "standalone");
@@ -103,5 +103,6 @@ if (missing.length > 0) {
 	console.error(`[build-server] missing from the trace: ${missing.join(", ")}`);
 	process.exit(1);
 }
+listenLocallyByDefault(STANDALONE);
 
 console.log("[build-server] server payload ready:", STANDALONE);

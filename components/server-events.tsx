@@ -33,6 +33,8 @@ export interface NotifySource {
 	close(): void;
 	onOpen(cb: () => void): void;
 	onEvent(name: string, cb: (data: string) => void): void;
+	/** The browser gave up on this source and will not reconnect it. */
+	onDead?(cb: () => void): void;
 }
 
 export function openEventsChannel(): NotifySource {
@@ -45,6 +47,9 @@ export function openEventsChannel(): NotifySource {
 		onEvent: (name, cb) => {
 			es.addEventListener(name, (ev) => cb((ev as MessageEvent).data));
 		},
+		onDead: (cb) => {
+			es.onerror = () => { if (es.readyState === EventSource.CLOSED) cb(); };
+		},
 	};
 }
 
@@ -55,7 +60,10 @@ export function openEventsChannel(): NotifySource {
 export function createNotifyHub() {
 	const byType = new Map<string, Set<(data: never) => void>>();
 	const resyncs = new Set<() => void>();
+	let opened = false;
 	return {
+		/** True once the channel has been open: any later open is a reconnect. */
+		opened: () => opened,
 		subscribe<K extends ServerEventType>(type: K, cb: (payload: ServerEvents[K]) => void) {
 			const set = byType.get(type) ?? new Set<(data: never) => void>();
 			byType.set(type, set);
@@ -93,6 +101,7 @@ export function createNotifyHub() {
 			}
 		},
 		fireOpen() {
+			opened = true;
 			for (const cb of [...resyncs]) {
 				try {
 					cb();
@@ -112,6 +121,63 @@ export function wireSource(source: NotifySource, hub: ReturnType<typeof createNo
 	return () => source.close();
 }
 
+/** How long a tab may be out of sight before it lets go of its connection. */
+export const HIDDEN_RELEASE_MS = 15_000;
+/** The wait before replacing a source the browser gave up on. */
+export const REOPEN_MS = 3_000;
+
+export interface PageVisibility {
+	visible(): boolean;
+	onChange(cb: () => void): () => void;
+}
+
+const pageVisibility: PageVisibility = {
+	visible: () => document.visibilityState === "visible",
+	onChange(cb) {
+		document.addEventListener("visibilitychange", cb);
+		return () => document.removeEventListener("visibilitychange", cb);
+	},
+};
+
+/** Keep one source open while the page can be seen.
+ *  - A hidden tab lets go after a moment: a browser allows six connections
+ *    per site over plain HTTP, so six open tabs used to freeze the whole app.
+ *    Coming back opens a new source, whose open fires the resync.
+ *  - A source the browser gave up on (a proxy's 502 while the app restarts)
+ *    is replaced; EventSource only retries dropped connections itself. */
+export function keepConnected(connect: () => NotifySource, hub: ReturnType<typeof createNotifyHub>, page: PageVisibility = pageVisibility): () => void {
+	let disconnect: (() => void) | null = null;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const close = () => {
+		disconnect?.();
+		disconnect = null;
+	};
+	const open = () => {
+		const source = connect();
+		const mine = wireSource(source, hub);
+		disconnect = mine;
+		source.onDead?.(() => {
+			if (disconnect !== mine) return;
+			close();
+			clearTimeout(timer);
+			timer = setTimeout(update, REOPEN_MS);
+		});
+	};
+	const update = () => {
+		clearTimeout(timer);
+		if (!page.visible()) {
+			if (disconnect) timer = setTimeout(close, HIDDEN_RELEASE_MS);
+		} else if (!disconnect) open();
+	};
+	update();
+	const off = page.onChange(update);
+	return () => {
+		off();
+		clearTimeout(timer);
+		close();
+	};
+}
+
 // ── the React glue ──────────────────────────────────────────────────────────
 
 const EventsContext = createContext<ReturnType<typeof createNotifyHub> | null>(null);
@@ -121,7 +187,7 @@ export function useNotifyHub() { return useContext(EventsContext); }
 
 export function ServerEventsProvider({ children, connect }: { children: ReactNode; connect?: () => NotifySource }) {
 	const hub = useMemo(() => createNotifyHub(), []);
-	useEffect(() => wireSource((connect ?? openEventsChannel)(), hub), [hub, connect]);
+	useEffect(() => keepConnected(connect ?? openEventsChannel, hub), [hub, connect]);
 	return <EventsContext.Provider value={hub}>{children}</EventsContext.Provider>;
 }
 

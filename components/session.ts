@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import type { ChatInput, LhMessage, QuestionAnswerData } from "@/src/core";
 import { SessionModel, type SessionState } from "@/components/session-core";
+import { useNotifyHub, useServerResync } from "@/components/server-events";
 import { countUserText, unsentText } from "@/components/unsent-text";
 
 export interface UseChatSessionOptions {
@@ -94,6 +95,27 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		if (running === wasRunning) return; // submitted→streaming: still running; error↔ready: not
 		window.dispatchEvent(new CustomEvent("lh:turn-state", { detail: { id: chatId, running } }));
 	}, [state.status, chatId]);
+
+	// MISSED WHILE AWAY: turn events are not replayed, so after the channel
+	// reconnects (phone slept, tab was hidden, app restarted) ask once where
+	// this chat stands and announce it as the event that was missed. The
+	// chat's own turn handlers then attach or sync under their usual guards.
+	const hub = useNotifyHub();
+	const openedRef = useRef(hub?.opened() ?? false); // a chat opened later mounts on a live channel
+	useServerResync(() => {
+		if (!openedRef.current) {
+			openedRef.current = true; // the first open: the page has just read the record
+			return;
+		}
+		void fetch(`/api/chats/${encodeURIComponent(chatId)}`, { cache: "no-store" })
+			.then((r) => (r.ok ? (r.json() as Promise<{ turnInFlight?: boolean; compacting?: boolean }>) : null))
+			.then((now) => {
+				if (!now || !mountedRef.current) return;
+				hub?.dispatch("compaction-changed", JSON.stringify({ chatId, running: now.compacting === true }));
+				hub?.dispatch(now.turnInFlight ? "turn-started" : "turn-settled", JSON.stringify({ chatId }));
+			})
+			.catch(() => { /* gone again: the next reconnect asks */ });
+	});
 
 	// The reattach settled terminal → the sync-and-continue seam (chat.tsx).
 	const setReattachSettled = useCallback(

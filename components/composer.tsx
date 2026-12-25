@@ -43,7 +43,7 @@ export function enterAction(state: {
 /** A session's composer keeps its text per session. The new-session page has
  *  no session yet, and its text outlives the send, so it keeps none. */
 function draftKey(): string | null {
-	const id = /^\/chat\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname)?.[1];
+	const id = /^\/chat\/([A-Za-z0-9_-]+)\/?$/.exec(window.location?.pathname ?? "")?.[1];
 	return id && id !== "new" ? boxKey(id, COMPOSER) : null;
 }
 

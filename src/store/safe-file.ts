@@ -6,11 +6,16 @@
 import fs from "node:fs";
 import * as path from "node:path";
 
-/** Temp file beside the target, then rename: a crash leaves the old file or the new one, never a cut one. */
-export function writeFileAtomic(file: string, text: string): void {
+/** Temp file beside the target, then rename: a crash leaves the old file or the new one, never a cut one.
+ *  A link keeps pointing at its file, and the file keeps its permissions. */
+export function writeFileAtomic(link: string, text: string): void {
+	const now = fs.lstatSync(link, { throwIfNoEntry: false });
+	const file = now?.isSymbolicLink() && fs.existsSync(link) ? fs.realpathSync(link) : link;
+	const mode = now && fs.existsSync(file) ? fs.statSync(file).mode & 0o777 : undefined;
 	const tmp = `${file}.${process.pid}.${crypto.randomUUID().slice(0, 8)}.tmp`;
 	try {
-		fs.writeFileSync(tmp, text, "utf-8");
+		fs.writeFileSync(tmp, text, { encoding: "utf-8", flush: true });
+		if (mode !== undefined) fs.chmodSync(tmp, mode);
 		fs.renameSync(tmp, file);
 	} catch (err) {
 		fs.rmSync(tmp, { force: true });

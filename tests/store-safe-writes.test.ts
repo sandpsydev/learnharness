@@ -14,6 +14,7 @@ import { after, beforeEach, describe, it } from "node:test";
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-safe-writes-"));
 process.env.LH_DATA_DIR = dataDir;
 
+const { writeFileAtomic } = await import("../src/store/safe-file.ts");
 const { LEDGER_FILES, PLACEMENTS_FILE, PROMPTS_OVERRIDE_DIR, RENDER_SETTINGS_FILE, SETTINGS_FILE, SOURCES_FILE } = await import("../config.ts");
 const { stores } = await import("../src/server/index.ts");
 const { graphStore } = await import("../src/store/graph.ts");
@@ -194,4 +195,18 @@ describe("a half-written ledger line does not swallow the next one", () => {
 		placementStore.append([topic("t_b"), topic("t_c")]);
 		assert.deepEqual(placementStore.read().map((l) => (l as { id: string }).id), ["t_a", "t_b", "t_c"]);
 	});
+});
+
+it("a save keeps the file's permissions, and a link keeps pointing at its file", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-atomic-"));
+	const file = path.join(dir, "real.json");
+	const link = path.join(dir, "link.json");
+	fs.writeFileSync(file, "{}", { mode: 0o600 });
+	fs.symlinkSync(file, link);
+	writeFileAtomic(link, '{"a":1}');
+	assert.equal(read(file), '{"a":1}');
+	assert.ok(fs.lstatSync(link).isSymbolicLink());
+	assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+	assert.deepEqual(fs.readdirSync(dir).sort(), ["link.json", "real.json"]);
+	fs.rmSync(dir, { recursive: true, force: true });
 });

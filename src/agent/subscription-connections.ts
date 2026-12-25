@@ -1,23 +1,17 @@
 import { chatGPTBackgroundAllowed, chatGPTConnected, chatGPTScopeCurrent, onChatGPTChange } from "./chatgpt-bridge.ts";
-import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionBackgroundAllowed, nativeAdmissionCurrent, onNativeSubscriptionChange } from "./subscription-bridge.ts";
+import { retiredSubscriptionLabel } from "../core/contracts/subscriptions.ts";
 import type { AdmissionScope } from "./subscription-request-cycle.ts";
 
-export function isSubscriptionProvider(provider: string | undefined): boolean { return provider === "chatgpt" || !!(provider && nativeSubscriptionId(provider)); }
-export function subscriptionConnected(provider: string): boolean {
-	if (provider === "chatgpt") return chatGPTConnected();
-	const native = nativeSubscriptionId(provider); return !!native && nativeSubscriptionConnected(native);
-}
-/** Ordinary API connections have no subscription background-consent gate. */
+export function isSubscriptionProvider(provider: string | undefined): boolean { return provider === "chatgpt"; }
+export function subscriptionConnected(provider: string): boolean { return provider === "chatgpt" && chatGPTConnected(); }
+/** Ordinary API connections have no subscription background-consent gate. A
+ * removed sign-in can never run, so its automatic follow-ups stay queued until
+ * the learner picks another model, exactly as for a disconnected one. */
 export function connectionBackgroundAllowed(provider: string | undefined): boolean {
 	if (provider === "chatgpt") return chatGPTBackgroundAllowed();
-	const native = provider ? nativeSubscriptionId(provider) : undefined;
-	return native ? nativeSubscriptionBackgroundAllowed(native) : true;
+	return retiredSubscriptionLabel(provider) === undefined;
 }
 export function connectionScopeCurrent(provider: string, scope: AdmissionScope): boolean {
-	if (provider === "chatgpt") return chatGPTScopeCurrent(scope);
-	const native = nativeSubscriptionId(provider); return !!native && nativeAdmissionCurrent(native, scope);
+	return provider === "chatgpt" && chatGPTScopeCurrent(scope);
 }
-export function onSubscriptionChange(listener: () => void): () => void {
-	const stopChatGPT = onChatGPTChange(listener), stopNative = onNativeSubscriptionChange(listener);
-	return () => { stopChatGPT(); stopNative(); };
-}
+export function onSubscriptionChange(listener: () => void): () => void { return onChatGPTChange(listener); }

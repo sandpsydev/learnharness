@@ -12,7 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import type { GraphNode } from "../src/core/contracts.ts";
-import { ModelsNotConfiguredError } from "../src/core/settings.ts";
+import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../src/core/settings.ts";
 
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-pharm-backfill-"));
 process.env.LH_DATA_DIR = TMP_DATA;
@@ -89,7 +89,10 @@ function harness(initial: GraphNode[], opts: { batchSize?: number; engine?: unkn
 	const svc = createPharmacologyBackfill({
 		graphStore: g,
 		progress: { read: () => ({ ...progress, checked: [...progress.checked] }), write: (p) => void (progress = { ...p, checked: [...p.checked] }) },
-		engine: () => (opts.engine === undefined ? ENGINE : (opts.engine as never)),
+		engine: () => {
+			if (opts.engine instanceof Error) throw opts.engine;
+			return opts.engine === undefined ? ENGINE : (opts.engine as never);
+		},
 		providerKeyMissing: () => false,
 		extractionRunning: () => extracting,
 		now: () => new Date(clock),
@@ -193,6 +196,17 @@ describe("the drug back-fill service", () => {
 		busy.svc.tick();
 		await new Promise((r) => setImmediate(r));
 		assert.equal(busy.asked.length, 0, "no pass while an extraction run is in flight");
+	});
+
+	it("a saved model that is gone (a removed or disconnected sign-in) waits before looking again", async () => {
+		const removed = harness([node("n_1", { factType: "mechanism" })], { engine: new ProviderKeyMissingError("xai-subscription", []) });
+		assert.deepEqual(await removed.svc.run(), { started: false, reason: "no-key" });
+		assert.ok(removed.svc.state.retryAt! > 1_000_000, "not on every look");
+
+		const gone = harness([node("n_1", { factType: "mechanism" })], { engine: new Error("catalog has no such model") });
+		assert.deepEqual(await gone.svc.run(), { started: false, reason: "no-model" });
+		assert.ok(gone.svc.state.retryAt! > 1_000_000);
+		assert.equal(gone.svc.state.running, false);
 	});
 
 	it("a model-not-configured error is a wait, not a failure", async () => {

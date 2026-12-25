@@ -5,8 +5,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { SessionModel } from "../components/session-core.ts";
-import { applyNote, countUserText, unsentText, withUnsent } from "../components/unsent-text.ts";
-import { newUserMessage } from "../src/core/native-messages.ts";
+import { applyNote, COMPOSER, countSent, unsentText, withUnsent } from "../components/unsent-text.ts";
+import { newThinkingMessage, newUserMessage } from "../src/core/native-messages.ts";
 
 const offline = (async () => { throw new TypeError("Failed to fetch"); }) as typeof globalThis.fetch;
 const texts = (model: SessionModel) => model.getState().nativeMessages.map((m) => (m as { content?: unknown }).content);
@@ -35,6 +35,24 @@ describe("a message that could not be sent", () => {
 	});
 });
 
+describe("practice thinking that could not be sent", () => {
+	it("does not stay in the chat looking sent, whether offline or refused because a reply is running", async () => {
+		const model = new SessionModel({ chatId: "chat_x", initialMessages: [], fetch: offline });
+		assert.equal(await model.send({ type: "thinking", problemCallId: "p1", text: "somatic pain" }), false);
+		assert.deepEqual(texts(model), []);
+		const busy = new SessionModel({ chatId: "chat_x", initialMessages: [], fetch: (() => new Promise(() => {})) as typeof globalThis.fetch });
+		void busy.send({ type: "thinking", problemCallId: "p1", text: "one" });
+		assert.equal(await busy.send({ type: "thinking", problemCallId: "p1", text: "two" }), false);
+	});
+
+	it("is recognised in the record by its own problem", () => {
+		const messages = [newThinkingMessage("p1", "somatic pain"), newUserMessage("somatic pain")];
+		assert.equal(countSent(messages, "p1", "somatic pain"), 1);
+		assert.equal(countSent(messages, "p2", "somatic pain"), 0);
+		assert.equal(countSent(messages, COMPOSER, "somatic pain"), 1);
+	});
+});
+
 describe("putting the text back", () => {
 	it("fills an empty box, never doubles itself, and keeps what was typed since", () => {
 		assert.equal(withUnsent("", "first"), "first");
@@ -45,15 +63,15 @@ describe("putting the text back", () => {
 
 	it("notices when the chat turns out to hold the message after all", () => {
 		const messages = [newUserMessage("ok"), { role: "assistant", content: "ok" }, newUserMessage("ok"), newUserMessage("other")];
-		assert.equal(countUserText(messages, "ok"), 2);
-		assert.equal(countUserText(messages, "never sent"), 0);
+		assert.equal(countSent(messages, COMPOSER, "ok"), 2);
+		assert.equal(countSent(messages, COMPOSER, "never sent"), 0);
 	});
 
 	it("waits for a composer that is not on screen, and forgets it if the message arrived meanwhile", () => {
-		unsentText.giveBack("first");
-		assert.deepEqual(unsentText.get(), { text: "first", arrived: false });
-		unsentText.arrived("first");
-		assert.equal(unsentText.get(), null);
+		unsentText.giveBack(COMPOSER, "first");
+		assert.deepEqual(unsentText.get(COMPOSER), { text: "first", arrived: false });
+		unsentText.arrived(COMPOSER, "first");
+		assert.equal(unsentText.get(COMPOSER), null);
 	});
 
 	it("takes an untouched copy back out when the message did arrive, but never edited text", () => {

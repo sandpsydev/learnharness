@@ -9,26 +9,33 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 
-interface Note {
+export interface Note {
 	text: string;
 	/** The message reached the server after all: the returned copy is not needed. */
 	arrived: boolean;
 }
 
-let note: Note | null = null;
+/** The box a typed message came from: the chat composer, or a practice
+ *  problem's thinking field (by its call id). */
+export const COMPOSER = "composer";
+
+const notes = new Map<string, Note>();
 const listeners = new Set<() => void>();
-function set(next: Note | null) {
-	if (note === next) return;
-	note = next;
+function set(box: string, next: Note | null) {
+	if (next) notes.set(box, next);
+	else if (!notes.delete(box)) return;
 	for (const notify of [...listeners]) notify();
 }
 
 export const unsentText = {
-	get: () => note,
-	giveBack: (text: string) => set({ text, arrived: false }),
-	/** Before the composer picked it up there is nothing to take back out. */
-	arrived: (text: string) => set(note?.text === text && !note.arrived ? null : { text, arrived: true }),
-	clear: () => set(null),
+	get: (box: string) => notes.get(box) ?? null,
+	giveBack: (box: string, text: string) => set(box, { text, arrived: false }),
+	/** Before the box picked it up there is nothing to take back out. */
+	arrived(box: string, text: string) {
+		const waiting = notes.get(box);
+		set(box, waiting?.text === text && !waiting.arrived ? null : { text, arrived: true });
+	},
+	clear: (box: string) => set(box, null),
 	subscribe(notify: () => void) {
 		listeners.add(notify);
 		return () => void listeners.delete(notify);
@@ -47,22 +54,21 @@ export function applyNote(current: string, n: Note): string {
 	return current === n.text ? "" : current;
 }
 
-/** How many of the chat's learner messages say exactly this. A lost
- *  acknowledgement shows up later as one more of them. */
-export function countUserText(messages: readonly unknown[], text: string): number {
+/** How many of the chat's learner messages say exactly this, typed in this
+ *  box. A lost acknowledgement shows up later as one more of them. */
+export function countSent(messages: readonly unknown[], box: string, text: string): number {
 	return messages.filter((m) => {
-		const { role, content } = m as { role?: string; content?: unknown };
-		return role === "user" && content === text;
+		const { role, content, details } = m as { role?: string; content?: unknown; details?: { problemCallId?: unknown; text?: unknown } };
+		return box === COMPOSER ? role === "user" && content === text : details?.problemCallId === box && details.text === text;
 	}).length;
 }
 
-/** The composer's side. */
-export function useUnsentText(value: string, onChange: (v: string) => void) {
-	const waiting = useSyncExternalStore(unsentText.subscribe, unsentText.get, () => null);
+/** The box's side: `take` gets each note once. */
+export function useUnsentNote(box: string, take: (n: Note) => void) {
+	const waiting = useSyncExternalStore(unsentText.subscribe, () => unsentText.get(box), () => null);
 	useEffect(() => {
-		if (!waiting || unsentText.get() !== waiting) return;
-		unsentText.clear();
-		const next = applyNote(value, waiting);
-		if (next !== value) onChange(next);
-	}, [waiting, value, onChange]);
+		if (!waiting || unsentText.get(box) !== waiting) return;
+		unsentText.clear(box);
+		take(waiting);
+	});
 }

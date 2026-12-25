@@ -827,7 +827,7 @@ export class SessionModel {
 			return true;
 		} catch (err) {
 			const failedOpening = input.type === "text" && onAccepted !== undefined && !accepted;
-			if (input.type === "text" && !accepted) {
+			if ((input.type === "text" || input.type === "thinking") && !accepted) {
 				// An unconfirmed typed message must not keep looking sent: the next
 				// successful send would replace the tail with the record and the
 				// text would vanish. The caller puts it back in the composer.

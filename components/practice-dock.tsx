@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { PathInput } from "@/components/path-input";
+import { useSavedDraft } from "@/components/saved-draft";
+import { useUnsentNote, withUnsent } from "@/components/unsent-text";
 import { cn } from "@/lib/utils";
 import { PracticeOptionList } from "@/components/practice-options";
 import { practiceOptionsOf, type PracticeOptionLetter } from "@/src/core";
@@ -60,6 +62,28 @@ export function PracticeDock({ problemCallId, input, expanded, onExpand, onSubmi
 	// discipline): a submit resuming after `await finishDictation()` reads
 	// the tail, never a stale closure.
 	const thinkingRef = useRef("");
+	const write = (v: string) => {
+		thinkingRef.current = v;
+		setThinking(v);
+	};
+	useSavedDraft(() => `practice:${problemCallId}`, thinking, write);
+	// A submission that did not go through comes back as it was typed, with
+	// its option; one that turns out to have arrived is cleared again.
+	const lastRef = useRef<{ sent: string; thinking: string; selected: PracticeOptionLetter | null } | null>(null);
+	const [notSent, setNotSent] = useState(false);
+	useUnsentNote(problemCallId, (n) => {
+		const last = lastRef.current?.sent === n.text ? lastRef.current : { sent: n.text, thinking: n.text, selected: null };
+		setNotSent(!n.arrived);
+		if (n.arrived) {
+			if (thinkingRef.current === last.thinking) {
+				write("");
+				setSelected(null);
+			}
+			return;
+		}
+		if (last.thinking) write(withUnsent(thinkingRef.current, last.thinking));
+		setSelected((now) => now ?? last.selected);
+	});
 
 	useDictationTarget(
 		useCallback(
@@ -78,10 +102,12 @@ export function PracticeDock({ problemCallId, input, expanded, onExpand, onSubmi
 		const text = thinkingRef.current.trim();
 		const answer = options && selected ? `Claimed answer: ${selected}. ${options[selected]}` : null;
 		if (!answer && text.length === 0) return;
-		thinkingRef.current = "";
-		setThinking("");
+		const sent = answer ? `${answer}${text ? `\n\nYour thinking:\n${text}` : ""}` : text;
+		lastRef.current = { sent, thinking: text, selected: answer ? selected : null };
+		setNotSent(false);
+		write("");
 		setSelected(null);
-		onSubmit(answer ? `${answer}${text ? `\n\nYour thinking:\n${text}` : ""}` : text);
+		onSubmit(sent);
 	};
 
 	/* ENTER SUBMITS FROM ANYWHERE (owner round 6, 2026-10-05): dictation
@@ -166,8 +192,8 @@ export function PracticeDock({ problemCallId, input, expanded, onExpand, onSubmi
 				    one p-1 row. Corner radii concentric: shell 16 − m-1.5 (6) =
 				    field 10 − p-1 (4) = button 6. */}
 				<div className="flex items-center justify-between gap-2 p-1">
-					<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-						{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+					<span role={notSent ? "status" : undefined} aria-hidden={notSent ? undefined : true} data-testid="practice-hint" className="pl-1.5 text-xs text-muted-foreground">
+						{notSent ? "Not sent. Wait for the reply to finish, or check your connection, then submit again." : compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 					</span>
 					<Button
 						type="button"

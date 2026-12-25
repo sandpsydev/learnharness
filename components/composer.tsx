@@ -5,7 +5,8 @@ import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Hint } from "@/components/ui/hint";
 import { PathInput } from "@/components/path-input";
-import { useUnsentText } from "@/components/unsent-text";
+import { useSavedDraft } from "@/components/saved-draft";
+import { applyNote, COMPOSER, useUnsentNote } from "@/components/unsent-text";
 
 /**
  * The chat composer — content row ONLY (the persistent rounded shell lives in
@@ -37,6 +38,13 @@ export function enterAction(state: {
 	if (state.canSend) return "send";
 	if (state.nextProblem) return "next";
 	return "none";
+}
+
+/** A session's composer keeps its text per session. The new-session page has
+ *  no session yet, and its text outlives the send, so it keeps none. */
+function draftKey(): string | null {
+	const id = /^\/chat\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname)?.[1];
+	return id && id !== "new" ? `chat:${id}` : null;
 }
 
 export function Composer({
@@ -80,7 +88,8 @@ export function Composer({
 }) {
 	// A pasted screenshot that could not be attached: say why, above the input.
 	const [attachNotice, setAttachNotice] = useState("");
-	useUnsentText(value, onChange);
+	useUnsentNote(COMPOSER, (n) => onChange(applyNote(value, n)));
+	useSavedDraft(draftKey, value, onChange);
 	const act = () => {
 		const action = enterAction({ busy, canSend, nextProblem });
 		if (action === "stop") onStop();

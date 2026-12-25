@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 
 const source = fs.readFileSync(new URL("../scripts/build-server.mjs", import.meta.url), "utf8");
+const filesModule = fs.readFileSync(new URL("../scripts/standalone-files.mjs", import.meta.url), "utf8");
 const STANDALONE = path.join(".next", "standalone");
 const PROMPT = path.join("src", "agent", "system-prompt.md");
 
@@ -23,6 +24,8 @@ function withPayload(test: (fixture: {
 	};
 	try {
 		write(path.join("scripts", "build-server.mjs"), source);
+		write(path.join("scripts", "standalone-files.mjs"), filesModule);
+		for (const file of ["package.json", "LICENSE", "electron/main.cjs", "src/agent/image-processing/resize-worker.mjs"]) write(path.join(STANDALONE, file));
 		write(path.join(STANDALONE, "server.js"));
 		write(path.join(".next", "static", "runtime.js"));
 		write(path.join("public", "asset.txt"));
@@ -83,6 +86,21 @@ describe("desktop standalone payload", () => {
 				assert.match(String(result.stderr), /REFUSING/);
 			});
 		}
+	});
+
+	it("refuses any other project file, and a build without the browser helper", () => {
+		withPayload(({ write, run }) => {
+			write(path.join(STANDALONE, "loose-notes.txt"));
+			const result = run();
+			assert.equal(result.status, 1);
+			assert.match(String(result.stderr), /REFUSING.*loose-notes\.txt/);
+		});
+		withPayload(({ root, run }) => {
+			fs.rmSync(path.join(root, STANDALONE, "electron"), { recursive: true });
+			const result = run();
+			assert.equal(result.status, 1);
+			assert.match(String(result.stderr), /missing from the trace: electron\//);
+		});
 	});
 
 	it("still refuses a missing runtime prompt asset", () => {

@@ -14,7 +14,7 @@
 	"main": "electron/main.cjs",
 	"scripts": {
 		"dev": "next dev",
-		"build": "next build",
+		"build": "next build && node scripts/standalone-files.mjs",
 		"start": "next start",
 		"test": "NODE_ENV=test tsx --test tests/*.test.ts tests/*.test.tsx",
 		"lint": "eslint .",

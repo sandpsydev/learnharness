@@ -127,13 +127,14 @@ export type ChatGPTListState = "ready" | "signed-out" | "unavailable";
 export async function loadChatGPTModels(supported: Model<"openai-responses">[]): Promise<ChatGPTListState> {
  const state = bridge();
  for (let attempt = 0; attempt < 3 && state.models.length === 0; attempt++) {
-  if (!runtimeConnected()) return "signed-out";
+  if (!runtimeConnected()) return "unavailable";
   if (!state.refreshing) void refreshChatGPTModels(supported);
   const { request, sequence } = state.refreshing!;
   await request;
   if (sequence === state.catalogRequest) break;
  }
- if (state.models.length > 0) return "ready";
+ // An accepted list with no error is a real answer, even with no model this app knows.
+ if (state.models.length > 0 || (state.catalogAccount && !state.status.catalogError)) return "ready";
  return state.status.available && !chatGPTConnected() ? "signed-out" : "unavailable";
 }
 async function requestChatGPTModels(state: BridgeState, supported: Model<"openai-responses">[]): Promise<void> {

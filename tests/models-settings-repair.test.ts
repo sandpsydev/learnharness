@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, beforeEach, test } from "node:test";
+import { after, beforeEach, mock, test } from "node:test";
 import type { ModelsSettings, ModelSlotName } from "../src/core/settings.ts";
 
 // Every app import follows isolation. No installed credentials, ambient keys,
@@ -30,13 +30,13 @@ const replacement = { provider: "openrouter", id: "z-ai/glm-5.3-flash" };
 const slots: ModelSlotName[] = ["strong", "cheap", "vision"];
 const initial: ModelsSettings = Object.fromEntries(slots.map((slot) => [slot, { model: signedIn, thinkingLevel: "high" }]));
 let connected = false, revision = 0, leases = 0, modelRequests = 0;
-let hold: Promise<void> | null = null, listFailure: "empty" | "reject" | null = null;
+let hold: Promise<void> | null = null, listFailure: "empty" | "reject" | "unknown-models" | null = null;
 function snapshot() {
 	return {
 		epoch: revision, authorityRevision: revision, revision,
-		status: { available: true, pending: false, allowBackgroundUse: true, activeId: connected ? "fixture-account" : null, accounts: connected ? [{ id: "fixture-account", email: "fixture@example.invalid", connected: true, planEnabled: true }] : [], error: null },
+		status: { available: true, pending: false, allowBackgroundUse: true, activeId: connected ? "fixture-account" : null, accounts: connected ? [{ id: "fixture-account", email: "fixture@example.invalid", connected: true, planEnabled: true }] : [], error: null, catalogError: listFailure === "empty" ? "fixture offline" : null },
 		accountId: connected ? "fixture-account" : null,
-		models: connected && listFailure !== "empty" ? [{ id: native.id, name: "Fixture model" }] : [],
+		models: connected && listFailure !== "empty" ? [{ id: listFailure === "unknown-models" ? "made-up-new-model" : native.id, name: "Fixture model" }] : [],
 	};
 }
 Object.defineProperty(process, "send", { configurable: true, value: (message: { id: string; op: string }, callback?: () => void) => {
@@ -209,6 +209,8 @@ test("the loader tells a list that could not be loaded from a real sign-out", as
 	assert.equal(await loadConnectionCatalog(), "unavailable", "offline: the account is connected but the list is empty");
 	listFailure = "reject"; revision++;
 	assert.equal(await loadConnectionCatalog(), "unavailable", "the request itself failed");
+	listFailure = "unknown-models"; revision++;
+	assert.equal(await loadConnectionCatalog(), "ready", "a real answer without a model this app knows");
 	listFailure = null; connected = false; revision++;
 	assert.equal(await loadConnectionCatalog(), "signed-out");
 });
@@ -219,23 +221,39 @@ test("after a restart an interrupted helper waits out a failed list load, then r
 	const { recoverStaleJobs, setTurnRunner } = await import("../src/server/jobs.ts");
 	const { stores } = await import("../src/server/stores.ts");
 	setTurnRunner(async () => 200); // the finished job wakes the lesson; no teacher runs here
-	const sweep = () => { (globalThis as { __lhWakePipeline?: { lastSweepAt: number } }).__lhWakePipeline!.lastSweepAt = 0; recoverStaleJobs(); };
-	const until = async (done: () => boolean) => { while (!done()) await new Promise((resolve) => setTimeout(resolve, 5)); };
-	const chat = stores.chatStore.createChat("Made-up session");
-	const job = stores.jobStore.createJob({ kind: "visual", chatId: chat.id, toolCallId: "made-up-call" });
-	connected = true; revision++; listFailure = "empty"; modelRequests = 0;
-	const before = leases;
-	sweep();
-	await until(() => stores.jobStore.getJob(job.id)!.activity === "waiting for the ChatGPT connection");
-	assert.equal(stores.jobStore.getJob(job.id)!.status, "running", "a connection failure must not end it");
-	assert.equal(leases, before);
-	listFailure = null;
-	sweep();
-	await until(() => leases > before);
-	assert.equal(modelRequests, 2, "one list request for each look");
-	await until(() => stores.jobStore.getJob(job.id)!.status !== "running");
-	assert.doesNotMatch(stores.jobStore.getJob(job.id)!.error ?? "", /has no model|not connected/, "it got as far as using the model");
-	leases = before;
+	// setTimeout is a stand-in clock here, so the half-minute waits take no time.
+	mock.timers.enable({ apis: ["setTimeout"] });
+	try {
+		const until = async (done: () => boolean) => { while (!done()) await new Promise((resolve) => setImmediate(resolve)); };
+		const recover = () => {
+			const chat = stores.chatStore.createChat("Made-up session");
+			const job = stores.jobStore.createJob({ kind: "visual", chatId: chat.id, toolCallId: "made-up-call" });
+			(globalThis as { __lhWakePipeline?: { lastSweepAt: number } }).__lhWakePipeline!.lastSweepAt = 0;
+			recoverStaleJobs();
+			return () => stores.jobStore.getJob(job.id)!;
+		};
+		connected = true; revision++; listFailure = "empty"; modelRequests = 0;
+		const before = leases;
+		const resumed = recover();
+		await until(() => resumed().activity === "waiting for the ChatGPT connection");
+		assert.equal(resumed().status, "running", "a connection failure must not end it");
+		assert.equal(leases, before);
+		listFailure = null;
+		mock.timers.tick(30_000);
+		await until(() => leases > before);
+		assert.equal(modelRequests, 2, "one list request for each look");
+		await until(() => { mock.timers.tick(1_000); return resumed().status !== "running"; });
+		assert.doesNotMatch(resumed().error ?? "", /has no model|not connected|not be reached/, "it got as far as using the model");
+
+		// A failure that never clears must still end the helper, after about ten minutes.
+		revision++; listFailure = "empty"; await refreshConnectionCatalog(); modelRequests = 0;
+		const givenUp = recover();
+		let waited = 0;
+		await until(() => { if (givenUp().status !== "running") return true; mock.timers.tick(1_000); waited++; return false; });
+		assert.match(givenUp().error ?? "", /^ChatGPT could not be reached/);
+		assert.equal(modelRequests, 21);
+		assert(waited >= 600, "not before ten minutes");
+	} finally { mock.timers.reset(); listFailure = null; }
 });
 
 test("after a restart a helper ends with a clear reason when ChatGPT was signed out", { timeout: 15000 }, async () => {

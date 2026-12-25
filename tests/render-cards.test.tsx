@@ -186,6 +186,14 @@ describe("DispatchCard — the BYOK refusal tone (owner, 2026-09-22)", () => {
 		assert.ok(!html.includes("key"));
 	});
 
+	it("a job stopped by a signed-out ChatGPT is INFO with the way back", () => {
+		const html = renderToStaticMarkup(
+			inJobs([job({ error: "ChatGPT is not connected — connect it in Settings → Providers or pick another model" })]),
+		);
+		assert.ok(html.includes("needs ChatGPT connected") && html.includes("Set up models"));
+		assert.ok(!html.includes("failed"));
+	});
+
 	it("a real failure keeps the honest red failure", () => {
 		const html = renderToStaticMarkup(inJobs([job({ error: "FAILED: headless crashed" })]));
 		assert.ok(html.includes('data-testid="dispatch-settled"'));

@@ -148,6 +148,24 @@ describe("the compaction service", () => {
 		assert.deepEqual(events, ["true", "false"], "no second compaction started");
 	});
 
+	it("a summary that never comes ends at the limit: history untouched, the chat goes on without waiting again", async () => {
+		const chatId = overThresholdChat("compact: hung model");
+		const before = chatStore.getChat(chatId)!.messages.length;
+		let calls = 0;
+		let aborted = false;
+		const hung: CompactionDeps = {
+			...depsOf(chatId, 40_000), limitMs: 20,
+			summarize: (_prompt, _engine, signal) => { calls++; signal!.addEventListener("abort", () => { aborted = true; }); return new Promise(() => {}); },
+		};
+		await ensureCompacted(hung, chatId);
+		assert.equal(aborted, true);
+		assert.equal(compactionInFlight(chatId), false);
+		assert.equal(chatStore.getChat(chatId)!.messages.length, before);
+		await ensureCompacted(hung, chatId);
+		kickCompaction(() => hung, chatId);
+		assert.equal(calls, 1);
+	});
+
 	it("chained compaction: the span carries the PRIOR summary forward", async () => {
 		const chatId = overThresholdChat("compact: chained");
 		let seenPrompt = "";

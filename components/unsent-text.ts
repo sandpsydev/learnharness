@@ -35,6 +35,7 @@ export function withoutSent(current: string, sent: string): string {
 		if (current === copy) return "";
 		if (current.startsWith(`${copy}\n`)) return current.slice(copy.length + 1);
 		if (current.endsWith(`\n${copy}`)) return current.slice(0, -copy.length - 1);
+		if (current.includes(`\n${copy}\n`)) return current.replace(`\n${copy}\n`, () => "\n");
 	}
 	return current;
 }
@@ -42,10 +43,15 @@ export function withoutSent(current: string, sent: string): string {
 // ─── the boxes on screen ─────────────────────────────────────────────────────
 
 const boxes = new Map<string, (n: Note) => void>();
+/** Taken out while the box was covered: the page behind it may still hold a copy. */
+const takenLater = new Map<string, string[]>();
 
 /** A box is on screen under this key until the returned function is called. */
 export function openBox(key: string, take: (n: Note) => void): () => void {
 	boxes.set(key, take);
+	const late = takenLater.get(key) ?? [];
+	takenLater.delete(key);
+	for (const text of late) take({ text, arrived: true });
 	return () => {
 		if (boxes.get(key) === take) boxes.delete(key);
 	};
@@ -58,33 +64,117 @@ export function giveBack(key: string, text: string): void {
 	saveDraft(key, kept && kept !== text ? `${kept}\n${text}` : text);
 }
 
-export function takeBack(key: string, text: string): void {
+function takeBack(key: string, text: string): void {
 	const box = boxes.get(key);
 	if (box) return box({ text, arrived: true });
 	saveDraft(key, withoutSent(readDraft(key), text));
+	takenLater.set(key, [...(takenLater.get(key) ?? []), text]);
 }
 
 // ─── sends without a confirmation ────────────────────────────────────────────
 
 /** `seen`: how many messages said exactly this before the send. */
 export interface Unconfirmed {
+	id: string;
 	box: string;
 	text: string;
 	seen: number;
+	/** It went back to its box. Missing: the page went away while sending. */
+	back?: boolean;
 }
 
-/** Kept with the drafts, so a reload still knows which text may have arrived. */
-export function unconfirmed(chatId: string): Unconfirmed[] {
+/** Sends this page is still waiting on. An entry that is not among them was left by a page that is gone. */
+const underWay = new Set<string>();
+/** What this page gave back. Another tab may settle the stored entry first, and this tab's box still needs it. */
+const returned = new Map<string, Unconfirmed[]>();
+/** The chats on screen: each can ask the server whether a returned message arrived after all. */
+const openChats = new Map<string, () => void>();
+/** After a failed send, how long until the chat is asked. */
+const ASK_AFTER_MS = 1_500;
+
+export function openChat(chatId: string, ask: () => void): () => void {
+	openChats.set(chatId, ask);
+	return () => {
+		if (openChats.get(chatId) === ask) openChats.delete(chatId);
+	};
+}
+const askSoon = (chatId: string) => void setTimeout(() => openChats.get(chatId)?.(), ASK_AFTER_MS);
+
+const storeKey = (chatId: string) => `unconfirmed:${chatId}`;
+/** Kept with the drafts, so a reload still knows which text may not have arrived. */
+function stored(chatId: string): Unconfirmed[] {
 	try {
-		const list = JSON.parse(readDraft(`unconfirmed:${chatId}`) || "[]") as Unconfirmed[];
-		return Array.isArray(list) ? list.filter((u) => typeof u?.box === "string" && typeof u.text === "string" && typeof u.seen === "number") : [];
+		const list = JSON.parse(readDraft(storeKey(chatId)) || "[]") as Unconfirmed[];
+		return Array.isArray(list) ? list.filter((u) => typeof u?.id === "string" && typeof u.box === "string" && typeof u.text === "string" && typeof u.seen === "number") : [];
 	} catch {
 		return [];
 	}
 }
+const store = (chatId: string, list: readonly Unconfirmed[]) => saveDraft(storeKey(chatId), list.length > 0 ? JSON.stringify(list) : "");
 
-export function setUnconfirmed(chatId: string, list: readonly Unconfirmed[]): void {
-	saveDraft(`unconfirmed:${chatId}`, list.length > 0 ? JSON.stringify(list) : "");
+/** The messages that went back to a box and have not shown up in the chat. */
+export function unconfirmed(chatId: string): Unconfirmed[] {
+	const mine = returned.get(chatId) ?? [];
+	return [...stored(chatId).filter((u) => !underWay.has(u.id) && !mine.some((m) => m.id === u.id)), ...mine];
+}
+
+function forget(chatId: string, gone: (u: Unconfirmed) => boolean): void {
+	store(chatId, stored(chatId).filter((u) => !gone(u)));
+	returned.set(chatId, (returned.get(chatId) ?? []).filter((u) => !gone(u)));
+}
+
+export function note(chatId: string, box: string, text: string, seen: number, back = false): Unconfirmed {
+	const entry = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, box, text, seen, back };
+	store(chatId, [...stored(chatId), entry]);
+	return entry;
+}
+
+function wentBack(chatId: string, entry: Unconfirmed): void {
+	const now = { ...entry, back: true };
+	store(chatId, stored(chatId).map((u) => (u.id === entry.id ? now : u)));
+	returned.set(chatId, [...(returned.get(chatId) ?? []), now]);
+	askSoon(chatId);
+}
+
+/**
+ * Send what a box holds. It is noted on this device before it leaves, so a
+ * page that dies half way still finds it; without a confirmation it goes back
+ * to its box, wherever that is by then.
+ */
+export async function sendFrom(chatId: string, box: string, text: string, messages: readonly unknown[], attempt: () => Promise<boolean>): Promise<boolean> {
+	const key = boxKey(chatId, box);
+	// What came back to this box earlier is in this send, or the learner rewrote it.
+	const held = readDraft(key);
+	forget(chatId, (u) => u.box === box && !underWay.has(u.id) && (text.includes(u.text) || !held.includes(u.text)));
+	const entry = note(chatId, box, text, countSent(messages, box, text));
+	saveDraft(key, withoutSent(held, text));
+	underWay.add(entry.id);
+	const delivered = await attempt().finally(() => underWay.delete(entry.id));
+	if (delivered) {
+		forget(chatId, (u) => u.id === entry.id);
+		return true;
+	}
+	wentBack(chatId, entry);
+	giveBack(key, text);
+	return false;
+}
+
+/** On opening a chat: what an earlier page was sending when it went away goes back to its box. */
+export function returnOrphans(chatId: string): void {
+	for (const u of unconfirmed(chatId)) {
+		if ((returned.get(chatId) ?? []).some((m) => m.id === u.id)) continue;
+		wentBack(chatId, u);
+		if (!u.back) giveBack(boxKey(chatId, u.box), u.text);
+	}
+}
+
+/** Take back the copies of messages the chat now shows. True when there were any. */
+export function settleArrived(chatId: string, messages: readonly unknown[]): boolean {
+	const arrived = unconfirmed(chatId).filter((u) => countSent(messages, u.box, u.text) > u.seen);
+	if (arrived.length === 0) return false;
+	forget(chatId, (u) => arrived.some((a) => a.id === u.id));
+	for (const u of arrived) takeBack(boxKey(chatId, u.box), u.text);
+	return true;
 }
 
 /** How many of the chat's learner messages say exactly this, typed in this
@@ -95,5 +185,3 @@ export function countSent(messages: readonly unknown[], box: string, text: strin
 		return box === COMPOSER ? role === "user" && content === text : details?.problemCallId === box && details.text === text;
 	}).length;
 }
-
-export const hasArrived = (messages: readonly unknown[], u: Unconfirmed): boolean => countSent(messages, u.box, u.text) > u.seen;

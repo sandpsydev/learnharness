@@ -18,11 +18,8 @@ import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import type { ChatInput, LhMessage, QuestionAnswerData } from "@/src/core";
 import { SessionModel, type SessionState } from "@/components/session-core";
 import { useNotifyHub, useServerResync } from "@/components/server-events";
-import { readDraft, saveDraft } from "@/components/draft-storage";
-import { boxKey, COMPOSER, countSent, giveBack, hasArrived, setUnconfirmed, takeBack, unconfirmed, withoutSent } from "@/components/unsent-text";
+import { COMPOSER, note, openChat, returnOrphans, sendFrom, settleArrived, unconfirmed } from "@/components/unsent-text";
 
-/** After a failed send, how long until the chat is asked whether it arrived after all. */
-const ASK_AFTER_MS = 1_500;
 /** A live channel that opens this soon after the page has nothing to catch up on. */
 const FRESH_MS = 5_000;
 
@@ -111,16 +108,11 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		mountedRef.current = true;
 		return () => { mountedRef.current = false; };
 	}, []);
-	const settleArrived = useCallback((messages: readonly unknown[]): boolean => {
-		const waiting = unconfirmed(chatId);
-		const left = waiting.filter((u) => !hasArrived(messages, u));
-		if (left.length === waiting.length) return false;
-		setUnconfirmed(chatId, left);
-		for (const u of waiting) if (!left.includes(u)) takeBack(boxKey(chatId, u.box), u.text);
-		if (left.length === 0) model.clearError();
+	const settle = useCallback((messages: readonly unknown[]): boolean => {
+		if (!settleArrived(chatId, messages)) return false;
+		if (unconfirmed(chatId).length === 0) model.clearError();
 		return true;
 	}, [chatId, model]);
-	useEffect(() => void settleArrived(model.getState().nativeMessages), [state.nativeMessages, model, settleArrived]);
 
 	/** Ask the server where this chat stands. A message that arrived without its confirmation is adopted here. */
 	const readChat = useCallback(async () => {
@@ -129,28 +121,25 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		const now = (await res.json()) as { messages?: LhMessage[]; turnInFlight?: boolean; compacting?: boolean };
 		if (!mountedRef.current) return null;
 		const { status } = model.getState();
-		if (status !== "submitted" && status !== "streaming" && Array.isArray(now.messages) && settleArrived(now.messages)) {
+		if (status !== "submitted" && status !== "streaming" && Array.isArray(now.messages) && settle(now.messages)) {
+			model.setMessages(now.messages);
 			if (now.turnInFlight) void model.resumeStream(false);
-			else model.setMessages(now.messages);
 		}
 		return now;
-	}, [chatId, model, settleArrived]);
+	}, [chatId, model, settle]);
 
-	const deliver = useCallback(async (box: string, text: string, attempt: () => Promise<boolean>) => {
-		const seen = countSent(model.getState().nativeMessages, box, text);
-		const key = boxKey(chatId, box);
-		// What came back earlier and is part of this send no longer waits.
-		setUnconfirmed(chatId, unconfirmed(chatId).filter((u) => u.box !== box || !text.includes(u.text)));
-		saveDraft(key, withoutSent(readDraft(key), text));
-		const delivered = await attempt();
-		if (delivered) return true;
-		setUnconfirmed(chatId, [...unconfirmed(chatId), { box, text, seen }]);
-		giveBack(key, text);
-		setTimeout(() => {
-			if (mountedRef.current) void readChat().catch(() => { /* still offline: the reconnect asks */ });
-		}, ASK_AFTER_MS);
-		return false;
-	}, [model, chatId, readChat]);
+	useEffect(() => openChat(chatId, () => void readChat().catch(() => { /* still offline: the reconnect asks */ })), [chatId, readChat]);
+	useEffect(() => {
+		// What the page was read with counts first: a message in it is not given back.
+		settle(model.getState().nativeMessages);
+		returnOrphans(chatId);
+	}, [chatId, model, settle]);
+	useEffect(() => void settle(model.getState().nativeMessages), [state.nativeMessages, model, settle]);
+
+	const deliver = useCallback(
+		(box: string, text: string, attempt: () => Promise<boolean>) => sendFrom(chatId, box, text, model.getState().nativeMessages, attempt),
+		[model, chatId],
+	);
 
 	const send = useCallback(
 		async (input: ChatInput, onAccepted?: () => void) => {
@@ -159,7 +148,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 			if (!onAccepted) return deliver(COMPOSER, input.text, () => model.send(input));
 			// The opening message has its own way back (chat.tsx); only note that it may have arrived.
 			const accepted = await model.send(input, onAccepted);
-			if (!accepted) setUnconfirmed(chatId, [...unconfirmed(chatId), { box: COMPOSER, text: input.text, seen: 0 }]);
+			if (!accepted) note(chatId, COMPOSER, input.text, 0, true);
 			return accepted;
 		},
 		[model, chatId, deliver],

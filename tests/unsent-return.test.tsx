@@ -134,3 +134,118 @@ it("only the confirmation was lost while a reply runs: the box empties by itself
 	assert.equal(p.session().error, null);
 	await p.close();
 });
+
+const T = "what is preload";
+const sleep = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+
+it("confirmation lost, reply running: the student's message is visible in the chat", async () => {
+	kept.clear();
+	const record = { messages: [] as unknown[], turnInFlight: false };
+	globalThis.fetch = (async (u: string) => {
+		if (u === "/api/chat") { Object.assign(record, { messages: [user(T)], turnInFlight: true }); throw new TypeError("Failed to fetch"); }
+		if (u.endsWith("/stream")) return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"type":"agent_start"}\n\n')); } }));
+		return Response.json(record);
+	}) as never;
+	const p = await page();
+	await act(async () => { await p.session().send({ type: "text", text: T }); });
+	await sleep(1_700);
+	const box = p.box(), seen = p.session().nativeMessages.map((m) => (m as { content?: unknown }).content), status = p.session().status;
+	await p.close();
+	assert.ok(box === T || seen.includes(T), `status ${status}, box "${box}", chat shows ${JSON.stringify(seen)}`);
+});
+
+it("left and came back while the send hung, message had arrived: not offered again", async () => {
+	kept.clear();
+	let fail!: (e: Error) => void;
+	globalThis.fetch = ((u: string) => u === "/api/chat" ? new Promise((_, rej) => { fail = rej; }) : Promise.resolve(Response.json({ messages: [user(T)], turnInFlight: false }))) as never;
+	const p = await page();
+	let sending!: Promise<unknown>;
+	await act(async () => { sending = p.session().send({ type: "text", text: T }); });
+	await p.close();
+	const back = await page([user(T)]);
+	await act(async () => { fail(new TypeError("Failed to fetch")); await sending; });
+	await sleep(1_800);
+	const box = back.box(), error = back.session().error;
+	await back.close();
+	assert.equal(box, "", `box offers "${box}" though the chat shows it; error ${JSON.stringify(error)}`);
+});
+
+async function droppedAfter(first: string | null) {
+	kept.clear();
+	let mode = "fail";
+	globalThis.fetch = (async (u: string) => {
+		if (u === "/api/chat") { if (mode === "fail") throw new TypeError("Failed to fetch"); return Response.json({ ok: true }); }
+		if (u.endsWith("/stream")) throw new TypeError("Failed to fetch");
+		return Response.json({ messages: [user("hello")], turnInFlight: false, compacting: false });
+	}) as never;
+	const p = await page();
+	await p.open();
+	if (first) await act(async () => { await p.session().send({ type: "text", text: first }); });
+	mode = "ok";
+	await p.type("");
+	await act(async () => { await p.session().send({ type: "text", text: "hello" }); });
+	const before = p.session().error;
+	await p.open(); // the connection is back
+	await p.open();
+	const after = p.session().error;
+	await p.close();
+	assert.ok(before, "the dropped reply shows an error first");
+	return after;
+}
+it("a dropped reply, after an earlier failed message was corrected and sent: the error goes too", async () => { assert.equal(await droppedAfter("helo"), null); });
+
+it("record with the message and a question arrive together: after the question the box is empty", async () => {
+	kept.clear();
+	globalThis.fetch = (async () => { throw new TypeError("Failed to fetch"); }) as never;
+	const p = await page();
+	await act(async () => { await p.session().send({ type: "text", text: T }); });
+	assert.equal(p.box(), T);
+	await act(async () => { p.session().setMessages([user(T)] as never); p.show(false); });
+	await p.show(true);
+	const box = p.box();
+	await p.close();
+	assert.equal(box, "");
+});
+
+it("three failed messages, the middle one had arrived: it is taken out", async () => {
+	kept.clear();
+	globalThis.fetch = (async () => { throw new TypeError("Failed to fetch"); }) as never;
+	const p = await page();
+	for (const t of ["first", "second", "third"]) await act(async () => { p.session().steer(t); await new Promise((r) => setTimeout(r, 5)); });
+	const all = p.box();
+	await act(async () => p.session().setMessages([user("second")] as never));
+	const box = p.box();
+	await p.close();
+	assert.doesNotMatch(box, /second/, `box before ${JSON.stringify(all)}, after ${JSON.stringify(box)}`);
+});
+
+/** Two copies of the program over the same storage: two tabs, or a page and the one that follows it. */
+async function twoPages() {
+	kept.clear();
+	const load = async (n: number) => (await import(`../components/unsent-text.ts?page=${n}`)) as typeof import("../components/unsent-text.ts");
+	return [await load(1), await load(2)] as const;
+}
+
+it("a page that dies while sending: the next one puts the words back, unless the chat shows them", async () => {
+	const [gone, next] = await twoPages();
+	void gone.sendFrom("chat_y", "composer", T, [], () => new Promise(() => {}));
+	assert.equal(next.settleArrived("chat_y", []), false);
+	next.returnOrphans("chat_y");
+	assert.equal(readDraft("chat:chat_y"), T);
+	assert.equal(next.settleArrived("chat_y", [user(T)]), true, "it had arrived after all");
+	assert.equal(readDraft("chat:chat_y"), "");
+	next.returnOrphans("chat_y");
+	assert.equal(readDraft("chat:chat_y"), "");
+});
+
+it("two tabs: each takes its own returned copy out, whichever sees the message first", async () => {
+	const [a, b] = await twoPages();
+	let box = "";
+	a.openBox("chat:chat_y", (n) => { box = n.arrived ? a.withoutSent(box, n.text) : a.withUnsent(box, n.text); });
+	await a.sendFrom("chat_y", "composer", T, [], async () => false);
+	assert.equal(box, T);
+	assert.equal(b.settleArrived("chat_y", [user(T)]), true);
+	assert.equal(box, T, "the other tab cannot reach this box");
+	assert.equal(a.settleArrived("chat_y", [user(T)]), true);
+	assert.equal(box, "");
+});

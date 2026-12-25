@@ -16,7 +16,7 @@ Object.assign(dom.window, {
 });
 Object.assign(globalThis, { window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
 const { PracticeDock } = await import("../components/practice-dock.tsx");
-const { giveBack, takeBack } = await import("../components/unsent-text.ts");
+const { giveBack, sendFrom, settleArrived } = await import("../components/unsent-text.ts");
 const { saveDraft } = await import("../components/draft-storage.ts");
 
 const input = { statement: "Why does the pain move?", options: { A: "Visceral", B: "Somatic", C: "Referred", D: "Colic", E: "None" } };
@@ -41,10 +41,10 @@ it("comes back as typed with the reason, and clears again if it had arrived afte
 	assert.deepEqual(sent, ["the peritoneum is somatic"]);
 	assert.equal(dock.field(), "");
 	assert.equal(kept.size, 0, "a submitted thought is no longer a draft");
-	await act(async () => giveBack("practice:p1", sent[0]!));
+	await act(async () => { await sendFrom("chat_x", "p1", sent[0]!, [], async () => false); });
 	assert.equal(dock.field(), "the peritoneum is somatic");
 	assert.match(dock.hint(), /Not sent/);
-	await act(async () => takeBack("practice:p1", sent[0]!));
+	await act(async () => { settleArrived("chat_x", [{ details: { problemCallId: "p1", text: sent[0] } }]); });
 	assert.equal(dock.field(), "");
 	assert.doesNotMatch(dock.hint(), /Not sent/);
 	await dock.close();

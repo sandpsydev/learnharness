@@ -15,6 +15,7 @@ process.env.LH_DATA_DIR = dataDir;
 
 const { stores } = await import("../src/server/index.ts");
 const { parseCaptureBody, parseBulkCaptureBody } = await import("../src/core/index.ts");
+const { newUserMessage } = await import("../src/core/native-messages.ts");
 const listRoute = await import("../app/api/captures/route.ts");
 const bulkRoute = await import("../app/api/captures/bulk/route.ts");
 const idRoute = await import("../app/api/captures/[id]/route.ts");
@@ -74,7 +75,11 @@ describe("capture inbox", () => {
 		assert.equal((await idRoute.DELETE(new Request("http://localhost"), params(c.id))).status, 404);
 	});
 
-	it("starts a teaching session from a capture: new session titled with it, capture done and linked", async () => {
+	const start = async (id: string) => (await startRoute.POST(new Request("http://localhost", { method: "POST" }), params(id))).json();
+	const openQueue = async () => (await (await listRoute.GET(new Request("http://localhost/api/captures?status=open"))).json()).captures as { id: string; chatId?: string }[];
+	const acceptFirstMessage = (chatId: string, text: string) => stores.chatStore.saveMessages(chatId, [newUserMessage(text)]);
+
+	it("starts a teaching session from a capture: new session titled with it and linked; done once the question is in it", async () => {
 		const c = await add("Explain the RAAS cascade");
 		const res = await startRoute.POST(new Request("http://localhost", { method: "POST" }), params(c.id));
 		assert.equal(res.status, 200);
@@ -84,10 +89,50 @@ describe("capture inbox", () => {
 		assert.ok(chat, "the session exists");
 		assert.equal(chat.title, "Explain the RAAS cascade");
 		assert.notEqual(chat.kind, "practice", "a teaching session, not practice");
-		const after = stores.captureStore.get(c.id);
-		assert.equal(after?.status, "done");
-		assert.equal(after?.chatId, body.id);
+		assert.equal(stores.captureStore.get(c.id)?.chatId, body.id);
+		assert.ok((await openQueue()).some((x) => x.id === c.id && x.chatId === body.id), "an empty session does not use the question up");
+		acceptFirstMessage(body.id, body.text);
+		assert.ok(!(await openQueue()).some((x) => x.id === c.id));
+		assert.equal(stores.captureStore.get(c.id)?.status, "done");
 		assert.equal((await startRoute.POST(new Request("http://localhost", { method: "POST" }), params("cp_zzz_00000000"))).status, 404);
+	});
+
+	it("starting the same capture again gives the same session, also from a second device after the question was sent", async () => {
+		const c = await add("Why does the spleen grow in HbH disease?");
+		const before = stores.chatStore.listChats().length;
+		const first = await start(c.id);
+		const second = await start(c.id);
+		assert.equal(second.id, first.id);
+		assert.equal(second.started, false, "still empty: the question has to be sent");
+		acceptFirstMessage(first.id, c.text);
+		const third = await start(c.id);
+		assert.deepEqual([third.id, third.started], [first.id, true], "in use: just open it, never send the question twice");
+		assert.equal(stores.chatStore.listChats().length, before + 1);
+		assert.equal(stores.captureStore.get(c.id)?.status, "done");
+	});
+
+	it("a capture whose empty session was deleted can be started afresh; reopening a used one unlinks it", async () => {
+		const c = await add("Causes of a raised anion gap");
+		const first = await start(c.id);
+		stores.chatStore.deleteChat(first.id);
+		const second = await start(c.id);
+		assert.notEqual(second.id, first.id);
+		acceptFirstMessage(second.id, c.text);
+		assert.ok(!(await openQueue()).some((x) => x.id === c.id));
+		await idRoute.PATCH(new Request("http://localhost", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "open" }) }), params(c.id));
+		assert.ok((await openQueue()).some((x) => x.id === c.id && x.chatId === undefined), "reopened stays open");
+	});
+
+	it("stores a repeated save once when it carries the same request id", async () => {
+		const send = (text: string, requestId?: string) => listRoute.POST(jsonPost({ text, ...(requestId ? { requestId } : {}) }));
+		const first = await (await send("Why is the QT long?", "req-aaaaaaaa")).json();
+		const again = await send("Why is the QT long?", "req-aaaaaaaa");
+		assert.equal(again.status, 200);
+		assert.equal((await again.json()).capture.id, first.capture.id);
+		await send("Why is the QT long?", "req-bbbbbbbb");
+		await send("Why is the QT long?");
+		assert.equal(stores.captureStore.list().filter((c) => c.text === "Why is the QT long?").length, 3, "a new save of the same words is still a new item");
+		assert.equal((await send("x", "no spaces allowed")).status, 400);
 	});
 
 	it("is text only: attachments, extra fields and non-JSON bodies are refused", async () => {
@@ -156,7 +201,7 @@ describe("topic lists (bulk add)", () => {
 		const { captures } = await (await bulkPost({ list: "Another synthetic list", items: ["One", "Two", "Three"] })).json();
 		const started = await (await startRoute.POST(new Request("http://localhost"), params(captures[0].id))).json();
 		assert.equal(started.text, "One");
-		assert.equal(stores.captureStore.get(captures[0].id)!.status, "done");
+		stores.chatStore.saveMessages(started.id, [newUserMessage("One")]);
 		const patched = await idRoute.PATCH(
 			new Request("http://localhost", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "done" }) }),
 			params(captures[1].id),
@@ -164,7 +209,9 @@ describe("topic lists (bulk add)", () => {
 		assert.equal(patched.status, 200);
 		assert.equal((await idRoute.DELETE(new Request("http://localhost"), params(captures[2].id))).status, 200);
 		const open = stores.captureStore.list("open").filter((c) => c.list === "Another synthetic list");
-		assert.equal(open.length, 0);
+		assert.equal(open.length, 1, "the started one is settled by the next look at the queue");
+		await listRoute.GET(new Request("http://localhost/api/captures?status=open"));
+		assert.equal(stores.captureStore.get(captures[0].id)!.status, "done");
 	});
 
 	it("refuses bad bodies and stores nothing", async () => {

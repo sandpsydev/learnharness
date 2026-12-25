@@ -29,6 +29,7 @@ import {
 	type ChatPlacement,
 } from "../core/chat-folders.ts";
 import type { ChatFolderStore } from "../core/ports.ts";
+import { keepDamagedCopy, writeFileAtomic } from "./safe-file.ts";
 
 /** Not in config.ts PATHS (same convention as data/captures and data/turns). */
 const FOLDERS_FILE = () => path.join(PATHS.data, "chat-folders.json");
@@ -81,9 +82,8 @@ function read(): FolderFile {
 
 function write(file: FolderFile): void {
 	fs.mkdirSync(PATHS.data, { recursive: true });
-	const tmp = `${FOLDERS_FILE()}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, JSON.stringify(file, null, "\t"), "utf-8");
-	fs.renameSync(tmp, FOLDERS_FILE());
+	keepDamagedCopy(FOLDERS_FILE());
+	writeFileAtomic(FOLDERS_FILE(), JSON.stringify(file, null, "\t"));
 }
 
 const newId = (prefix: "sub" | "top") => `${prefix}_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`;

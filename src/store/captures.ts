@@ -10,6 +10,7 @@ import * as path from "node:path";
 import { PATHS } from "../../config.ts";
 import type { CaptureStore } from "../core/ports.ts";
 import type { CaptureItem } from "../core/contracts.ts";
+import { keepDamagedCopy, writeFileAtomic } from "./safe-file.ts";
 
 /** Not in config.ts PATHS (same convention as data/verify and data/jobs). */
 const CAPTURES_DIR = path.join(PATHS.data, "captures");
@@ -26,9 +27,8 @@ function readAll(): CaptureItem[] {
 
 function writeAll(list: readonly CaptureItem[]): void {
 	fs.mkdirSync(CAPTURES_DIR, { recursive: true });
-	const tmp = `${ITEMS_FILE}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, JSON.stringify(list, null, "\t"), "utf-8");
-	fs.renameSync(tmp, ITEMS_FILE);
+	keepDamagedCopy(ITEMS_FILE, Array.isArray);
+	writeFileAtomic(ITEMS_FILE, JSON.stringify(list, null, "\t"));
 }
 
 export const captureStore: CaptureStore = {

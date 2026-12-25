@@ -30,7 +30,7 @@ export async function POST(req: Request) {
 	if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
 	const { text, requestId } = parsed;
 	if (requestId) {
-		const stored = stores.captureStore.list().find((c) => c.requestId === requestId);
+		const stored = stores.captureStore.list().find((c) => c.requestId === requestId && c.status === "open");
 		if (stored) return Response.json({ capture: stored });
 	}
 	const capture = stores.captureStore.add(text);

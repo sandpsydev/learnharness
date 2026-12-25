@@ -133,6 +133,8 @@ describe("capture inbox", () => {
 		await send("Why is the QT long?");
 		assert.equal(stores.captureStore.list().filter((c) => c.text === "Why is the QT long?").length, 3, "a new save of the same words is still a new item");
 		assert.equal((await send("x", "no spaces allowed")).status, 400);
+		stores.captureStore.update(first.capture.id, { status: "done" });
+		assert.equal((await send("Why is the QT long?", "req-aaaaaaaa")).status, 201, "once done, asking again queues it again");
 	});
 
 	it("is text only: attachments, extra fields and non-JSON bodies are refused", async () => {

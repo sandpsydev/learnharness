@@ -96,6 +96,57 @@ describe("a note that cannot be read during an update", { skip: asRoot }, () => 
 	});
 });
 
+describe("My notes through a rename", () => {
+	it("a note that is renamed while it can't be read waits, then moves with My notes", { skip: asRoot }, () => {
+		const h = harness([node("n_a", "Low GFR")]);
+		h.tick(0);
+		const file = path.join(nodesDir, "Low GFR.md");
+		fs.appendFileSync(file, "\nMine\n");
+		fs.chmodSync(file, 0o000);
+		h.nodes = [node("n_a", "Reduced GFR")];
+		h.revision++;
+		h.tick(2000);
+		assert.ok(!fs.existsSync(path.join(nodesDir, "Reduced GFR.md")));
+		assert.match(h.sync.status().problem ?? "", /couldn't be read/);
+		fs.chmodSync(file, 0o644);
+		h.tick(OBSIDIAN_RETRY_MS);
+		assert.match(read(path.join(nodesDir, "Reduced GFR.md")), /Mine/);
+		assert.ok(!fs.existsSync(file));
+	});
+
+	it("an accented name the disk spells with separate accents is the same note", () => {
+		const h = harness([node("n_a", "M\u00e9ni\u00e8re disease")]);
+		h.sync.run();
+		const file = path.join(nodesDir, "M\u00e9ni\u00e8re disease.md");
+		fs.appendFileSync(file, "\nMine\n");
+		fs.renameSync(file, `${file}.x`);
+		fs.renameSync(`${file}.x`, file.normalize("NFD"));
+		for (let i = 0; i < 2; i++) {
+			h.sync.run();
+			const files = fs.readdirSync(nodesDir);
+			assert.equal(files.length, 1);
+			assert.match(read(path.join(nodesDir, files[0]!)), /Mine/);
+		}
+	});
+
+	it("a locked note whose fact is gone does not leave a new copy at every try", { skip: asRoot }, () => {
+		const h = harness([node("n_a", "Low GFR")]);
+		h.tick(0);
+		const file = path.join(nodesDir, "Low GFR.md");
+		fs.appendFileSync(file, "\nMine\n");
+		fs.chmodSync(nodesDir, 0o500); // its folder refuses deletions
+		h.nodes = [];
+		h.revision++;
+		for (let i = 0; i < 4; i++) h.tick(OBSIDIAN_RETRY_MS);
+		const salvage = path.join(vaultDir, "LearnHarness", "Removed nodes");
+		assert.deepEqual(fs.existsSync(salvage) ? fs.readdirSync(salvage) : [], []);
+		fs.chmodSync(nodesDir, 0o755);
+		h.tick(OBSIDIAN_RETRY_MS);
+		assert.equal(fs.readdirSync(salvage).length, 1);
+		assert.ok(!fs.existsSync(file));
+	});
+});
+
 describe("a vault folder that goes away and comes back", () => {
 	it("is updated again without a click, and not tried more often than every 30 seconds", () => {
 		const h = harness([node("n_a", "Low GFR")]);

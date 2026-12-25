@@ -151,7 +151,8 @@ function wentBack(chatId: string, entry: Unconfirmed): void {
 export async function sendFrom(chatId: string, box: string, text: string, messages: readonly unknown[], attempt: () => Promise<boolean>): Promise<boolean> {
 	const key = boxKey(chatId, box);
 	// What came back to this box earlier is in this send, or the learner rewrote it.
-	const held = readDraft(key);
+	// A practice answer is always the whole box: nothing from before it is left.
+	const held = box === COMPOSER ? readDraft(key) : "";
 	forget(chatId, (u) => u.box === box && u.back === true && (text.includes(u.text) || !held.includes(u.text)));
 	const entry = note(chatId, box, text, countSent(messages, box, text));
 	saveDraft(key, withoutSent(held, text));
@@ -173,7 +174,8 @@ export function returnOrphans(chatId: string): void {
 		if (!(returned.get(chatId) ?? []).some((m) => m.id === u.id)) wentBack(chatId, u);
 		const key = boxKey(chatId, u.box);
 		// A draft keeps the thinking but not the option picked with it, so an unchanged claim comes back whole.
-		const claim = u.text.startsWith(CLAIM) && withoutSent(readDraft(key), u.text) === "";
+		const draft = readDraft(key);
+		const claim = u.text.startsWith(CLAIM) && (draft === "" ? !u.text.includes(THINKING_MARK) : withoutSent(draft, u.text) === "");
 		if (u.back && !claim) continue;
 		if (claim && !boxes.has(key)) saveDraft(key, "");
 		giveBack(key, u.text);

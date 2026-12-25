@@ -220,10 +220,11 @@ it("three failed messages, the middle one had arrived: it is taken out", async (
 });
 
 /** Two copies of the program over the same storage: two tabs, or a page and the one that follows it. */
+let pages = 0;
+const newPage = async () => (await import(`../components/unsent-text.ts?page=${++pages}`)) as typeof import("../components/unsent-text.ts");
 async function twoPages() {
 	kept.clear();
-	const load = async (n: number) => (await import(`../components/unsent-text.ts?page=${n}`)) as typeof import("../components/unsent-text.ts");
-	return [await load(1), await load(2)] as const;
+	return [await newPage(), await newPage()] as const;
 }
 
 it("a page that dies while sending: the next one puts the words back, unless the chat shows them", async () => {
@@ -258,7 +259,7 @@ it("a second tab opened and closed during a send: once the message shows, no lat
 	assert.equal(readDraft("chat:chat_y"), T, "the second tab cannot know the first is still sending");
 	done(true);
 	await sending;
-	const later = (await import(`../components/unsent-text.ts?page=${3}`)) as typeof b;
+	const later = await newPage();
 	later.settleArrived("chat_y", [user(T)]);
 	later.returnOrphans("chat_y");
 	assert.equal(readDraft("chat:chat_y"), "");
@@ -312,4 +313,21 @@ it("a corrected opening message does not hold a later error on screen", async ()
 	assert.equal(await errorAfterReconnect(async (p) => {
 		await act(async () => { await p.session().send({ type: "text", text: "helo" }, () => {}); });
 	}, true), null);
+});
+
+it("thinking the student deleted after a failed answer stays deleted", async () => {
+	const [gone, next] = await twoPages();
+	await gone.sendFrom("chat_y", "p9", "Claimed answer: C. Referred\n\nYour thinking:\nsame root", [], async () => false);
+	saveDraft("practice:p9", "");
+	next.returnOrphans("chat_y");
+	assert.equal(readDraft("practice:p9"), "");
+});
+
+it("a failed option that was replaced by another answer is not offered again", async () => {
+	const [first, next] = await twoPages();
+	await first.sendFrom("chat_y", "p9", "Claimed answer: B. Somatic", [], async () => false);
+	await first.sendFrom("chat_y", "p9", "Claimed answer: C. Referred", [], async () => true);
+	assert.deepEqual([...kept.keys()], []);
+	next.returnOrphans("chat_y");
+	assert.equal(readDraft("practice:p9"), "");
 });

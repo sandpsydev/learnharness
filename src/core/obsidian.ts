@@ -566,7 +566,7 @@ export function buildGraphNotes(graph: GraphForVault, reserved: Iterable<string>
 
 /** The vault as the reconciler sees it: confined to the app folder, paths relative to it. */
 export interface VaultPort {
-	/** Every Markdown file under the app folder. */
+	/** Every Markdown file under the app folder that can be read right now. */
 	scan(): Array<{ path: string; text: string }>;
 	writeText(path: string, text: string): void;
 	remove(path: string): void;
@@ -587,6 +587,8 @@ export interface SyncReport {
 	skipped: number;
 	assets: number;
 	notes: number;
+	/** Paths (also counted in `skipped`) where a file exists that the scan could not read. */
+	unreadable?: string[];
 }
 
 export interface ScannedNote {
@@ -616,21 +618,33 @@ export function reconcileVault(vault: VaultPort, scan: readonly ScannedNote[], d
 	const desiredPaths = new Set(desired.notes.map((n) => n.path.toLowerCase()));
 	const wanted = new Map(desired.notes.map((n) => [noteKey(n.kind, n.id), n]));
 
-	// Managed files by key; a duplicate key (a copied note) leaves the extra copies alone.
+	// Managed files by key; a duplicate key (a copied note) leaves the extra copies alone. The real note is the
+	// one at the path we want, else the shorter name (Obsidian's "Make a copy" adds a number at the end).
 	const owned = new Map<string, ScannedNote>();
 	for (const file of scan) {
 		if (!file.header) continue;
 		const key = noteKey(file.header.kind, file.header.id);
-		if (!owned.has(key)) owned.set(key, file);
+		const current = owned.get(key);
+		const want = wanted.get(key)?.path.toLowerCase();
+		if (!current || (current.path.toLowerCase() !== want && (file.path.toLowerCase() === want || file.path.length < current.path.length))) owned.set(key, file);
 	}
 	// Paths held by a file the app does not own; a desired note can never land there.
 	const foreignPaths = new Set(scan.filter((s) => s.header === null).map((s) => s.path.toLowerCase()));
 	const dupPaths = new Set(scan.filter((s) => s.header && owned.get(noteKey(s.header.kind, s.header.id)) !== s).map((s) => s.path.toLowerCase()));
 
+	const samePath = (p: string): string => p.normalize("NFC").toLowerCase();
+	const scannedPaths = new Set(scan.map((s) => samePath(s.path)));
+
 	const oldPathsToRemove: string[] = [];
 	for (const note of desired.notes) {
 		if (foreignPaths.has(note.path.toLowerCase()) || dupPaths.has(note.path.toLowerCase())) {
 			report.skipped++;
+			continue;
+		}
+		// A file is there but the scan could not read it: it may hold My notes, so never write over it.
+		if (!scannedPaths.has(samePath(note.path)) && vault.exists(note.path)) {
+			report.skipped++;
+			(report.unreadable ??= []).push(note.path);
 			continue;
 		}
 		const existing = owned.get(noteKey(note.kind, note.id));

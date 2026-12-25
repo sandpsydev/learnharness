@@ -120,7 +120,7 @@ export function createVault(vaultPath: string): VaultPort & { appRoot: string } 
 					try {
 						out.push({ path: childRel, text: fs.readFileSync(path.join(dir, entry.name), "utf-8") });
 					} catch {
-						/* unreadable right now — skip, never guess */
+						/* unreadable right now: left out, and the reconciler never writes over a file it was not shown */
 					}
 				}
 			}

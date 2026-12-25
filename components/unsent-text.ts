@@ -19,6 +19,8 @@ export interface Note {
 export const COMPOSER = "composer";
 export const boxKey = (chatId: string, box: string): string => (box === COMPOSER ? `chat:${chatId}` : `practice:${box}`);
 
+/** How a practice submission starts when an option was picked. */
+export const CLAIM = "Claimed answer: ";
 /** Between a practice submission's claimed answer and the thinking typed with it. */
 export const THINKING_MARK = "\n\nYour thinking:\n";
 
@@ -123,6 +125,11 @@ function forget(chatId: string, gone: (u: Unconfirmed) => boolean): void {
 	returned.set(chatId, (returned.get(chatId) ?? []).filter((u) => !gone(u)));
 }
 
+/** The box was closed or replaced on purpose: what came back to it no longer waits. */
+export function forgetBox(chatId: string, box: string): void {
+	forget(chatId, (u) => u.box === box && u.back === true);
+}
+
 export function note(chatId: string, box: string, text: string, seen: number, back = false): Unconfirmed {
 	const entry = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, box, text, seen, back };
 	store(chatId, [...stored(chatId), entry]);
@@ -145,13 +152,14 @@ export async function sendFrom(chatId: string, box: string, text: string, messag
 	const key = boxKey(chatId, box);
 	// What came back to this box earlier is in this send, or the learner rewrote it.
 	const held = readDraft(key);
-	forget(chatId, (u) => u.box === box && !underWay.has(u.id) && (text.includes(u.text) || !held.includes(u.text)));
+	forget(chatId, (u) => u.box === box && u.back === true && (text.includes(u.text) || !held.includes(u.text)));
 	const entry = note(chatId, box, text, countSent(messages, box, text));
 	saveDraft(key, withoutSent(held, text));
 	underWay.add(entry.id);
 	const delivered = await attempt().finally(() => underWay.delete(entry.id));
 	if (delivered) {
-		forget(chatId, (u) => u.id === entry.id);
+		// Another tab may have put a copy in the shared draft: its note stays until the chat shows the message.
+		forget(chatId, (u) => u.id === entry.id && !u.back);
 		return true;
 	}
 	wentBack(chatId, entry);
@@ -162,9 +170,13 @@ export async function sendFrom(chatId: string, box: string, text: string, messag
 /** On opening a chat: what an earlier page was sending when it went away goes back to its box. */
 export function returnOrphans(chatId: string): void {
 	for (const u of unconfirmed(chatId)) {
-		if ((returned.get(chatId) ?? []).some((m) => m.id === u.id)) continue;
-		wentBack(chatId, u);
-		if (!u.back) giveBack(boxKey(chatId, u.box), u.text);
+		if (!(returned.get(chatId) ?? []).some((m) => m.id === u.id)) wentBack(chatId, u);
+		const key = boxKey(chatId, u.box);
+		// A draft keeps the thinking but not the option picked with it, so an unchanged claim comes back whole.
+		const claim = u.text.startsWith(CLAIM) && withoutSent(readDraft(key), u.text) === "";
+		if (u.back && !claim) continue;
+		if (claim && !boxes.has(key)) saveDraft(key, "");
+		giveBack(key, u.text);
 	}
 }
 

@@ -941,8 +941,8 @@ export class SessionModel {
 	 *  ask-style dismissal — the UI-only marker lands optimistically, then
 	 *  the SILENT route persists it (no turn, no wake). The composer
 	 *  returns; the conclude synthesis rides the user's next input. */
-	async dismissProblem(problemCallId: string): Promise<void> {
-		if (!this.readyRef && this.statusValue !== "error") return; // a failed send leaves the question skippable
+	async dismissProblem(problemCallId: string): Promise<boolean> {
+		if (!this.readyRef && this.statusValue !== "error") return false; // a failed send leaves the question skippable
 		this.mutate(() => {
 			this.tail = [...this.tail, { ...newProblemDismissedMarker(problemCallId), id: localId() }];
 		});
@@ -957,8 +957,10 @@ export class SessionModel {
 				this.setError(null);
 				this.setStatus("ready");
 			}
+			return true;
 		} catch (err) {
 			this.setError((err as Error).message);
+			return false;
 		}
 	}
 

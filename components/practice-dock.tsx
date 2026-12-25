@@ -8,7 +8,7 @@ import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { PathInput } from "@/components/path-input";
 import { useSavedDraft } from "@/components/saved-draft";
-import { boxKey, THINKING_MARK, withoutSent, withUnsent } from "@/components/unsent-text";
+import { boxKey, CLAIM, THINKING_MARK, withoutSent, withUnsent } from "@/components/unsent-text";
 import { cn } from "@/lib/utils";
 import { PracticeOptionList } from "@/components/practice-options";
 import { practiceOptionsOf, type PracticeOptionLetter } from "@/src/core";
@@ -67,7 +67,7 @@ export function PracticeDock({ problemCallId, input, expanded, onExpand, onSubmi
 		setThinking(v);
 	};
 	const [notSent, setNotSent] = useState(false);
-	const claim = (letter: PracticeOptionLetter) => `Claimed answer: ${letter}. ${options?.[letter]}`;
+	const claim = (letter: PracticeOptionLetter) => `${CLAIM}${letter}. ${options?.[letter]}`;
 	/** A submission as it was made: the option picked and the thinking typed. */
 	const split = (sent: string) => {
 		const at = sent.indexOf(THINKING_MARK);

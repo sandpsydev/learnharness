@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import type { ChatInput, LhMessage, QuestionAnswerData } from "@/src/core";
 import { SessionModel, type SessionState } from "@/components/session-core";
 import { useNotifyHub, useServerResync } from "@/components/server-events";
-import { COMPOSER, note, openChat, returnOrphans, sendFrom, settleArrived, unconfirmed } from "@/components/unsent-text";
+import { COMPOSER, forgetBox, note, openChat, returnOrphans, sendFrom, settleArrived, unconfirmed } from "@/components/unsent-text";
 
 /** A live channel that opens this soon after the page has nothing to catch up on. */
 const FRESH_MS = 5_000;
@@ -147,6 +147,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 			if (input.type !== "text") return model.send(input, onAccepted);
 			if (!onAccepted) return deliver(COMPOSER, input.text, () => model.send(input));
 			// The opening message has its own way back (chat.tsx); only note that it may have arrived.
+			forgetBox(chatId, COMPOSER);
 			const accepted = await model.send(input, onAccepted);
 			if (!accepted) note(chatId, COMPOSER, input.text, 0, true);
 			return accepted;
@@ -200,8 +201,10 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		[model],
 	);
 	const dismissProblem = useCallback(
-		(problemCallId: string) => void model.dismissProblem(problemCallId),
-		[model],
+		(problemCallId: string) => void model.dismissProblem(problemCallId).then((skipped) => {
+			if (skipped) forgetBox(chatId, problemCallId); // an answer that failed to send no longer waits
+		}),
+		[model, chatId],
 	);
 	const questionDraft = useCallback((questionKey: string) => model.questionDraft(questionKey), [model]);
 	const saveQuestionDraft = useCallback((questionKey: string, draft: Parameters<SessionModel["saveQuestionDraft"]>[1]) => model.saveQuestionDraft(questionKey, draft), [model]);

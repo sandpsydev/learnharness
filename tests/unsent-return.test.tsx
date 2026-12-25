@@ -22,7 +22,7 @@ Object.defineProperty(dom.document, "visibilityState", { get: () => visibility }
 const { ServerEventsProvider } = await import("../components/server-events.tsx");
 const { useChatSession } = await import("../components/session.ts");
 const { Composer } = await import("../components/composer.tsx");
-const { readDraft } = await import("../components/draft-storage.ts");
+const { readDraft, saveDraft } = await import("../components/draft-storage.ts");
 
 const user = (text: string) => ({ id: `m_${text}`, role: "user", content: text, timestamp: 1 });
 
@@ -248,4 +248,68 @@ it("two tabs: each takes its own returned copy out, whichever sees the message f
 	assert.equal(box, T, "the other tab cannot reach this box");
 	assert.equal(a.settleArrived("chat_y", [user(T)]), true);
 	assert.equal(box, "");
+});
+
+it("a second tab opened and closed during a send: once the message shows, no later page offers it", async () => {
+	const [a, b] = await twoPages();
+	let done!: (ok: boolean) => void;
+	const sending = a.sendFrom("chat_y", "composer", T, [], () => new Promise((r) => { done = r; }));
+	b.returnOrphans("chat_y");
+	assert.equal(readDraft("chat:chat_y"), T, "the second tab cannot know the first is still sending");
+	done(true);
+	await sending;
+	const later = (await import(`../components/unsent-text.ts?page=${3}`)) as typeof b;
+	later.settleArrived("chat_y", [user(T)]);
+	later.returnOrphans("chat_y");
+	assert.equal(readDraft("chat:chat_y"), "");
+});
+
+it("another tab's send that is still under way keeps its note when this tab sends something else", async () => {
+	const [a, b] = await twoPages();
+	void a.sendFrom("chat_y", "composer", T, [], () => new Promise(() => {}));
+	await b.sendFrom("chat_y", "composer", "something else", [], async () => true);
+	b.returnOrphans("chat_y"); // the first tab died
+	assert.equal(readDraft("chat:chat_y"), T);
+});
+
+it("an answer that was only an option comes back after a reload, and thinking is not doubled", async () => {
+	for (const [sent, draft] of [["Claimed answer: C. Referred", ""], ["Claimed answer: C. Referred\n\nYour thinking:\nsame root", "same root"]] as const) {
+		const [gone, next] = await twoPages();
+		await gone.sendFrom("chat_y", "p9", sent, [], async () => false);
+		saveDraft("practice:p9", draft); // what the open box keeps: the thinking, not the option
+		next.returnOrphans("chat_y");
+		assert.equal(readDraft("practice:p9"), sent);
+	}
+});
+
+/** Something failed to send and was dealt with; then a reply is cut off. Is the error gone once the connection is back? */
+async function errorAfterReconnect(before: (p: Awaited<ReturnType<typeof page>>, online: () => void) => Promise<void>, opening = false) {
+	kept.clear();
+	let up = false;
+	globalThis.fetch = (async (u: string) => {
+		if (!up || u.endsWith("/stream")) throw new TypeError("Failed to fetch");
+		return Response.json({ ok: true, messages: [user("hello")], turnInFlight: false, compacting: false });
+	}) as never;
+	const p = await page();
+	await p.open();
+	await before(p, () => { up = true; });
+	up = true;
+	await act(async () => { await p.session().send({ type: "text", text: "hello" }, opening ? () => {} : undefined); });
+	assert.ok(p.session().error, "the cut-off reply shows an error first");
+	await p.open(); await p.open();
+	const error = p.session().error;
+	await p.close();
+	return error;
+}
+it("a failed practice answer whose problem was skipped does not hold a later error on screen", async () => {
+	assert.equal(await errorAfterReconnect(async (p, online) => {
+		await act(async () => { await p.session().send({ type: "thinking", problemCallId: "p1", text: "somatic" }); });
+		online();
+		await act(async () => { p.session().dismissProblem("p1"); await new Promise((r) => setTimeout(r, 5)); });
+	}), null);
+});
+it("a corrected opening message does not hold a later error on screen", async () => {
+	assert.equal(await errorAfterReconnect(async (p) => {
+		await act(async () => { await p.session().send({ type: "text", text: "helo" }, () => {}); });
+	}, true), null);
 });

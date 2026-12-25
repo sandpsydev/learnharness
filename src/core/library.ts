@@ -347,7 +347,7 @@ function thaiTokens(run: string): string[] {
 	thaiWords ??= new Intl.Segmenter("th", { granularity: "word" });
 	// PDFs often store sara am as two characters; put it back together so the dictionary knows the word.
 	const text = run.replace(/([\u0E48-\u0E4B]?)\u0E4D([\u0E48-\u0E4B]?)\u0E32/g, "$1$2\u0E33");
-	return [...thaiWords.segment(text)].map((s) => s.segment).filter((w) => w.length > 1 && /\p{L}/u.test(w) && !THAI_STOPWORDS.has(w));
+	return [...thaiWords.segment(text)].map((s) => s.segment).filter((w) => w.length > 1 && /[\p{L}\p{N}]/u.test(w) && !THAI_STOPWORDS.has(w));
 }
 
 /** Lowercase word tokens; plural -s folded so "diuretics" finds "diuretic". */

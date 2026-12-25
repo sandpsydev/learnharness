@@ -19,6 +19,7 @@ describe("Thai keyword search", () => {
 	it("finds sara am however the PDF spelled it", () => {
 		for (const q of ["น้ำ", "น้\u0E4D\u0E32", "น\u0E4D้\u0E32"]) assert.deepEqual(find(q), [1], JSON.stringify(q));
 	});
+	it("keeps Thai numbers", () => assert.deepEqual(tokenize("พ.ศ. ๒๕๖๙").filter((w) => /\d|[๐-๙]/.test(w)), ["๒๕๖๙"]));
 	it("does not match on joining words alone, or on a word that is not there", () => {
 		assert.deepEqual(find("ของ และ ที่"), []);
 		assert.deepEqual(find("กระดูกหัก"), []);

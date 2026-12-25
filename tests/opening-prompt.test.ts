@@ -113,6 +113,29 @@ describe("new-session create and handover", () => {
 		assert.equal(bodies.length, 5);
 		assert.equal(readOpeningPrompt("chat_1"), undefined);
 	});
+	it("starts unfiled when the folder was deleted meanwhile, instead of refusing for ever", async () => {
+		const bodies: { folder?: unknown }[] = [];
+		const fetchLike = (async (_url, init) => {
+			const body = JSON.parse(String(init?.body)) as { folder?: unknown };
+			bodies.push(body);
+			return body.folder ? Response.json({ error: "No such folder", code: "folder_not_found" }, { status: 404 }) : Response.json({ id: "chat_1" });
+		}) as typeof fetch;
+		const starter = new SessionStarter();
+		const body = { title: "teach me the nephron", folder: { subjectId: "gone" } };
+		assert.equal(await starter.start(body, fetchLike), "/chat/chat_1");
+		assert.deepEqual(bodies.map((b) => b.folder ?? null), [{ subjectId: "gone" }, null]);
+		assert.equal(await starter.start(body, fetchLike), "/chat/chat_1", "an unchanged retry reuses the session");
+		assert.equal(bodies.length, 2);
+	});
+	it("does not retry any other refusal, and only retries once", async () => {
+		let calls = 0;
+		const always = (status: number, code: string) => (async () => { calls++; return Response.json({ code }, { status }); }) as typeof fetch;
+		const body = { title: "hello", folder: { subjectId: "s" } };
+		await assert.rejects(new SessionStarter().start(body, always(404, "folder_not_found")));
+		assert.equal(calls, 2);
+		await assert.rejects(new SessionStarter().start(body, always(500, "boom")));
+		assert.equal(calls, 3);
+	});
 	it("does not stash or navigate on a refused creation or invalid ID", async () => {
 		for (const response of [new Response("unavailable", { status: 503 }), Response.json({}), Response.json({ id: "../bad?prompt=leak" })]) {
 			const starter = new SessionStarter();

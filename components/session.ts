@@ -18,7 +18,8 @@ import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import type { ChatInput, LhMessage, QuestionAnswerData } from "@/src/core";
 import { SessionModel, type SessionState } from "@/components/session-core";
 import { useNotifyHub, useServerResync } from "@/components/server-events";
-import { COMPOSER, countSent, unsentText } from "@/components/unsent-text";
+import { readDraft, saveDraft } from "@/components/draft-storage";
+import { COMPOSER, countSent, unsentText, withUnsent } from "@/components/unsent-text";
 
 export interface UseChatSessionOptions {
 	chatId: string;
@@ -112,6 +113,9 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 			.then((now) => {
 				if (!now || !mountedRef.current) return;
 				hub?.dispatch("compaction-changed", JSON.stringify({ chatId, running: now.compacting === true }));
+				// The dropped view's error is over once the server answers again; a
+				// message still waiting in its box keeps the reason it came back.
+				if (model.getState().status === "error" && !unsentRef.current) model.clearError();
 				hub?.dispatch(now.turnInFlight ? "turn-started" : "turn-settled", JSON.stringify({ chatId }));
 			})
 			.catch(() => { /* gone again: the next reconnect asks */ });
@@ -146,9 +150,13 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		if (!delivered && mountedRef.current) {
 			unsentRef.current = { box, text, seen };
 			unsentText.giveBack(box, text);
+		} else if (!delivered) {
+			// The learner left before the send failed: it waits as that box's draft.
+			const key = box === COMPOSER ? `chat:${chatId}` : `practice:${box}`;
+			saveDraft(key, withUnsent(readDraft(key), text));
 		}
 		return delivered;
-	}, [model]);
+	}, [model, chatId]);
 	useEffect(() => {
 		const unsent = unsentRef.current;
 		if (!unsent || countSent(state.nativeMessages, unsent.box, unsent.text) <= unsent.seen) return;

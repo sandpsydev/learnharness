@@ -40,7 +40,7 @@ import type { FigureResult, FigureToolInput, ObsidianStatus, RecapFigure, RecapL
 import type { ChatRecord } from "../core/contracts.ts";
 import { OBSIDIAN_APP_FOLDER } from "../core/obsidian.ts";
 import type { RecapStore } from "../core/ports.ts";
-import { ModelsNotConfiguredError, ProviderKeyMissingError, ROLE_SLOT, recapOnDoneEnabled, type UserSettings } from "../core/settings.ts";
+import { ModelsNotConfiguredError, ProviderKeyMissingError, ROLE_SLOT, isSignInRemoved, recapOnDoneEnabled, type UserSettings } from "../core/settings.ts";
 import { emit } from "../core/events.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
 import { readSettingsWithModelDefaults } from "./model-defaults.ts";
@@ -392,6 +392,7 @@ export function createRecapService(deps: RecapDeps) {
 			return { reason: prepared.error };
 		} catch (err) {
 			if (err instanceof ModelsNotConfiguredError) return { reason: "No model is set for writing recaps yet. Choose one in Settings → Models." };
+			if (err instanceof ProviderKeyMissingError && isSignInRemoved(err.message)) return { reason: `${err.message} in Settings → Agent.` };
 			if (err instanceof ProviderKeyMissingError) return { reason: "The model chosen for recaps has no key or sign-in yet. Check Settings → Models." };
 			return { reason: `Couldn't start the recap: ${errorText(err)}` };
 		}

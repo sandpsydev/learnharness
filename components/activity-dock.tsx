@@ -7,6 +7,7 @@ import type { CallUsage, JobKind, JobRecord } from "@/src/core";
 import { isModelsRefusal, isProviderKeyRefusal, subscriptionLabel, subscriptionLabels } from "@/src/core";
 import { formatTokens, planCostLabel } from "@/components/usage-format";
 import { useServerEvent, useServerResync } from "@/components/server-events";
+import { isSignInRemoved } from "@/src/core";
 
 /**
  * THE BACKGROUND-AGENTS SECTION (owner, sidebar round — the successor of
@@ -232,9 +233,11 @@ export function toBlobs(feed: ActivityFeed): ActivityBlob[] {
 			// being needed, same quiet tone.
 			activity: isModelsRefusal(job.error)
 				? "needs model setup"
-				: isProviderKeyRefusal(job.error)
-					? "needs a provider key"
-					: (job.activity ?? ""),
+				: isSignInRemoved(job.error)
+					? "needs another model"
+					: isProviderKeyRefusal(job.error)
+						? "needs a provider key"
+						: (job.activity ?? ""),
 			model: usage?.model,
 			steps: usage?.steps,
 		};

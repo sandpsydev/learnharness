@@ -36,6 +36,8 @@ const { piEngineForSpec } = await import("../src/agent/models.ts");
 const { createJobRunner } = await import("../src/agent/subagents/runner.ts");
 const { isProviderKeyRefusal, ProviderKeyMissingError } = await import("../src/core/settings.ts");
 const { parseProviderKeyRefusal } = await import("../components/chat.tsx");
+const { toBlobs } = await import("../components/activity-dock.tsx");
+const { library } = await import("../src/server/library.ts");
 const { selectedModelUnavailable } = await import("../components/setup-cta.tsx");
 const { GET: openChat } = await import("../app/api/chats/[id]/route.ts");
 const { PUT: saveSection } = await import("../app/api/settings/[section]/route.ts");
@@ -114,6 +116,12 @@ for (const { logicalId, label } of RETIRED_SUBSCRIPTIONS) describe(`${label}: se
 		assert.equal(ended.error, `${label} sign-in has been removed from the app — pick another model`);
 		assert(isProviderKeyRefusal(ended.error), "shown in the quiet needs-setup tone, not as a crash");
 		assert.equal(delivered.length, 1, "the teacher is told");
+		assert.equal(toBlobs({ jobs: [ended], extractions: [] } as never)[0]!.activity, "needs another model");
+	});
+
+	it("the library says why image descriptions can't run, without sending anyone to a missing sign-in", () => {
+		writeSettings({ version: 1, models: { vision: { model: { provider: logicalId, id: "made-up-model" } } } });
+		assert.deepEqual(library.listing().vision, { available: false, reason: `${label} sign-in has been removed from the app — pick another model in Settings → Agent.` });
 	});
 
 	it("saved model choices are kept, can be replaced one by one, and are never offered again", async () => {

@@ -176,6 +176,16 @@ describe("DispatchCard — the BYOK refusal tone (owner, 2026-09-22)", () => {
 		assert.ok(!html.includes("failed"));
 	});
 
+	it("a job set to a removed sign-in asks for another model, never for a key", () => {
+		const html = renderToStaticMarkup(
+			inJobs([job({ error: "Grok sign-in has been removed from the app — pick another model" })]),
+		);
+		assert.ok(html.includes('data-testid="dispatch-refused"'));
+		assert.ok(html.includes("needs another model"));
+		assert.ok(html.includes("Set up models"));
+		assert.ok(!html.includes("key"));
+	});
+
 	it("a real failure keeps the honest red failure", () => {
 		const html = renderToStaticMarkup(inJobs([job({ error: "FAILED: headless crashed" })]));
 		assert.ok(html.includes('data-testid="dispatch-settled"'));

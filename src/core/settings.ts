@@ -178,6 +178,8 @@ export function providerKeyMissing(provider: string, slots: ModelSlotName[]): Pr
 export function isProviderKeyRefusal(error: string | undefined): boolean {
 	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(SIGN_IN_REMOVED_TAIL) || error === CLAUDE_CODE_UNAVAILABLE);
 }
+/** A refusal because the sign-in itself is gone: no key can fix it, only another model. */
+export function isSignInRemoved(error: string | undefined): boolean { return !!error && error.endsWith(SIGN_IN_REMOVED_TAIL); }
 /** The typed throw for in-process seams (extraction pipeline) — the
  * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch
  * it to skip honestly (trigger) or surface the 503 envelope (routes). */

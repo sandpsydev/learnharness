@@ -62,6 +62,10 @@ describe("the build hook", () => {
 		}
 	});
 
+	it("always builds from this folder, even under a parent folder with its own lockfile", () => {
+		assert.equal(nextConfig.outputFileTracingRoot, path.resolve(import.meta.dirname, ".."));
+	});
+
 	it("stops the build when there is no list to clean", () => {
 		fs.mkdirSync(path.join(root, ".next", "server"), { recursive: true });
 		assert.throws(() => filterTraces({ projectDir: root, distDir: path.join(root, ".next") }), /No trace lists/);

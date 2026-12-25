@@ -338,8 +338,25 @@ const STOPWORDS = new Set(
 	),
 );
 
+// Thai joining words, the counterpart of the English list above.
+const THAI_STOPWORDS = new Set("ที่ และ ของ เป็น ใน มี การ ความ ได้ จะ ให้ ว่า กับ หรือ จาก โดย คือ ก็ แต่ นี้ นั้น ซึ่ง อยู่ แล้ว".split(" "));
+let thaiWords: Intl.Segmenter | undefined;
+
+/** Thai is written without spaces, so its words come from the built-in Thai dictionary. */
+function thaiTokens(run: string): string[] {
+	thaiWords ??= new Intl.Segmenter("th", { granularity: "word" });
+	// PDFs often store sara am as two characters; put it back together so the dictionary knows the word.
+	const text = run.replace(/([\u0E48-\u0E4B]?)\u0E4D([\u0E48-\u0E4B]?)\u0E32/g, "$1$2\u0E33");
+	return [...thaiWords.segment(text)].map((s) => s.segment).filter((w) => w.length > 1 && /\p{L}/u.test(w) && !THAI_STOPWORDS.has(w));
+}
+
 /** Lowercase word tokens; plural -s folded so "diuretics" finds "diuretic". */
 export function tokenize(text: string): string[] {
+	// Every second part is a run of Thai; the rest is split on anything that is not a letter or digit.
+	return text.split(/([\u0E00-\u0E7F]+)/).flatMap((part, i) => (i % 2 === 1 ? thaiTokens(part) : wordTokens(part)));
+}
+
+function wordTokens(text: string): string[] {
 	const out: string[] = [];
 	for (const raw of text.toLowerCase().normalize("NFKD").replace(/\p{M}+/gu, "").split(/[^\p{L}\p{N}]+/u)) {
 		if (!raw || STOPWORDS.has(raw)) continue;

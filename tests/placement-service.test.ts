@@ -14,7 +14,7 @@ import type { GraphNode, PlacerRun } from "../src/core/contracts.ts";
 import type { PlacementLine } from "../src/core/contracts/placement.ts";
 import { derivePlacements, type PlacerProposal } from "../src/core/placement.ts";
 import type { PlacementStore, PlacerJournalStore } from "../src/core/ports.ts";
-import { ModelsNotConfiguredError } from "../src/core/settings.ts";
+import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../src/core/settings.ts";
 
 // The data seam, BEFORE any config-loading import.
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-placement-service-"));
@@ -57,7 +57,10 @@ function harness(initial: GraphNode[], opts: { batchSize?: number; engine?: unkn
 		graphStore: { readNodes: () => nodes, readChains: () => [] },
 		placements,
 		journal,
-		engine: () => (opts.engine === undefined ? ENGINE : (opts.engine as never)),
+		engine: () => {
+			if (opts.engine instanceof Error) throw opts.engine;
+			return opts.engine === undefined ? ENGINE : (opts.engine as never);
+		},
 		providerKeyMissing: () => false,
 		extractionRunning: () => extracting,
 		revision: () => revision,
@@ -269,6 +272,18 @@ describe("waiting quietly", () => {
 		await h.service.runPass();
 		assert.equal(h.service.status().problem, "no-model");
 		assert.equal(h.service.status().error, undefined);
+	});
+
+	it("a saved model that is gone (a removed or disconnected sign-in) says so and is tried again later", async () => {
+		const removed = harness(five(), { engine: new ProviderKeyMissingError("xai-subscription", []) });
+		assert.deepEqual(await removed.service.runPass(), { started: false, reason: "no-key" });
+		assert.equal(removed.service.status().problem, "no-key");
+		assert.ok(removed.service.state.retryAt! > 1_000_000, "not dropped until the graph next moves");
+
+		const gone = harness(five(), { engine: new Error("catalog has no such model") });
+		assert.deepEqual(await gone.service.runPass(), { started: false, reason: "no-model" });
+		assert.equal(gone.service.status().problem, "no-model");
+		assert.equal(gone.service.status().running, false);
 	});
 
 	it("a failing model backs off instead of retrying on every look", async () => {

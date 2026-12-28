@@ -21,6 +21,8 @@ import { pdfPageCountOf } from "../agent/subagents/pdf-ops.ts";
 import type { LibraryToolContext } from "../agent/tools/library.ts";
 import type { LibraryBook, LibraryListing } from "../core/contracts.ts";
 import { parseSlideScribeNote, type LibraryEmbedder } from "../core/library.ts";
+import { retiredSubscriptionLabel } from "../core/contracts/subscriptions.ts";
+import { providerKeyMissing } from "../core/settings.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
 import { readSettingsWithModelDefaults } from "./model-defaults.ts";
 import { providerKeyPresent } from "./keys.ts";
@@ -56,6 +58,9 @@ const searcher: LibraryReader = createLibrarySearcher({
 function visionStatus(): { available: boolean; reason?: string } {
 	const spec = resolveRoleSpec("pdfReader", readSettingsWithModelDefaults());
 	if (!spec) return { available: false, reason: "No vision model is set — choose one in Settings → Agent." };
+	if (retiredSubscriptionLabel(spec.provider)) {
+		return { available: false, reason: `${providerKeyMissing(spec.provider, []).error} in Settings → Agent.` };
+	}
 	if (!providerKeyPresent(spec.provider)) {
 		return { available: false, reason: "The vision model's provider isn't signed in — connect it in Settings → Providers." };
 	}

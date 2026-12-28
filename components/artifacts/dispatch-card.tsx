@@ -4,7 +4,7 @@ import { useContext } from "react";
 import { CheckIcon, SettingsIcon, XIcon } from "lucide-react";
 import { JobsContext } from "@/components/jobs-context";
 import { ChatActionsContext } from "@/components/chat";
-import { isModelsRefusal, isProviderKeyRefusal, type JobKind, type JobRecord } from "@/src/core";
+import { isChatGPTRefusal, isModelsRefusal, isProviderKeyRefusal, isSignInRemoved, type JobKind, type JobRecord } from "@/src/core";
 import { BrailleSpinner } from "@/components/braille-spinner";
 
 /**
@@ -43,6 +43,12 @@ export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: J
 	// lands on the SetupDialog's first-key stage on its own.
 	if (isModelsRefusal(job.error)) {
 		return <DispatchRefusedCard label={label} line="needs model setup" button="Set up models" />;
+	}
+	if (isSignInRemoved(job.error)) {
+		return <DispatchRefusedCard label={label} line="needs another model" button="Set up models" />;
+	}
+	if (isChatGPTRefusal(job.error)) {
+		return <DispatchRefusedCard label={label} line="needs ChatGPT connected" button="Set up models" />;
 	}
 	if (isProviderKeyRefusal(job.error)) {
 		return <DispatchRefusedCard label={label} line="needs a provider key" button="Add a key" />;

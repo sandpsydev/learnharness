@@ -73,7 +73,13 @@ export function createPharmacologyBackfill(deps: PharmacologyBackfillDeps) {
 	async function run(signal?: AbortSignal): Promise<BackfillOutcome> {
 		if (s.running) return { started: false, reason: "busy" };
 		if (deps.progress.read().completedAt !== undefined) return { started: false, reason: "done" };
-		const engine = deps.engine();
+		let engine: PiEngine | undefined;
+		try { engine = deps.engine(); }
+		catch (err) {
+			// The saved model is gone (a removed or disconnected sign-in): wait like any other missing model.
+			s.retryAt = deps.now().getTime() + NO_MODEL_RETRY_MS;
+			return { started: false, reason: err instanceof ProviderKeyMissingError ? "no-key" : "no-model" };
+		}
 		if (!engine) {
 			s.retryAt = deps.now().getTime() + NO_MODEL_RETRY_MS;
 			return { started: false, reason: "no-model" };

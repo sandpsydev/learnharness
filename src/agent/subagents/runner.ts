@@ -1,4 +1,6 @@
-import type { PiEngine } from "../models.ts";
+import { ModelNotListedError, type PiEngine } from "../models.ts";
+import type { ChatGPTListState } from "../chatgpt-bridge.ts";
+import { CHATGPT_SIGNED_OUT, CHATGPT_UNREACHABLE } from "../../core/settings.ts";
 import type { SearchProvider } from "../../core/search.ts";
 import {
 	accumulateJobUsage,
@@ -84,6 +86,10 @@ export interface JobRunnerDeps {
 	 *  EMPTY → undefined; runJob then refuses the spawn honestly instead
 	 *  of guessing a model. */
 	engineFor?: (role: ModelRole) => PiEngine | undefined;
+	/** Load ChatGPT's model list. After a restart it is empty until asked for,
+	 *  so a ChatGPT model that cannot be found is looked up once more after
+	 *  this before the job is ended. Absent = no second look. */
+	reloadModels?: () => Promise<ChatGPTListState>;
 	/** The search seam (search port wave, 2026-09-20): resolves the LIVE
 	 *  provider fresh per job — server/search.ts composition injected by
 	 *  the wiring; null = honestly unavailable (the researcher's web_search
@@ -123,6 +129,10 @@ interface LoopContext {
 	/** Fold one model call's usage into the job record (progress write). */
 	onUsage: (step: UsageStepLike) => void;
 }
+
+/** How often, and how many times (about ten minutes), a helper looks for a ChatGPT list that cannot be loaded. */
+const CHATGPT_LIST_RETRY_MS = 30_000;
+const CHATGPT_LIST_LOOKS = 21;
 
 /** The kind→role table (model slots wave, 2026-09-20): which ModelRole's
  * engine each sub-agent kind runs — the engineFor injection key. */
@@ -176,8 +186,11 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	/** The engine one job runs on: test override first (the old seam —
 	 *  tests swap scripted engines without touching deps), then the injected
 	 *  settings-resolved engineFor. undefined = the BYOK chain came up
-	 *  empty (owner, 2026-09-22) — runJob refuses below, honestly. */
-	function pickEngine(kind: JobKind): PiEngine | undefined {
+	 *  empty (owner, 2026-09-22) — runJob refuses below, honestly.
+	 *  A saved model can also be gone (a removed or disconnected sign-in):
+	 *  that comes back as the reason, so runJob ends the job with it instead
+	 *  of throwing where nothing listens and leaving it running for ever. */
+	function pickEngine(kind: JobKind): PiEngine | { unavailable: string; chatgpt: boolean } | undefined {
 		const testOverride: Record<string, { current?: PiEngine } | undefined> = {
 			researcher: researchModelOverride,
 			demoBuilder: demoModelOverride,
@@ -185,7 +198,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			pdfReader: pdfModelOverride,
 			figureFinder: figureModelOverride,
 		};
-		return testOverride[KIND_ROLE[kind]]?.current ?? deps.engineFor?.(KIND_ROLE[kind]);
+		try { return testOverride[KIND_ROLE[kind]]?.current ?? deps.engineFor?.(KIND_ROLE[kind]); }
+		catch (error) { return { unavailable: error instanceof Error ? error.message : String(error), chatgpt: error instanceof ModelNotListedError && error.provider === "chatgpt" }; }
 	}
 
 	const KIND_RUNNERS: Record<
@@ -199,7 +213,32 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		figure: (jobId, engine, input, loop) => runFigureJob(jobId, engine, input, loop),
 	};
 
-	async function runJob(jobId: string, input?: JobToolInput): Promise<void> {
+	/** Jobs waiting for the model list: the recovery sweep must not start them
+	 *  twice. On globalThis for the same reason as the abort registry. */
+	const loadingModels = ((globalThis as { __lhJobModelLoads?: Set<string> }).__lhJobModelLoads ??= new Set<string>());
+
+	/** Offline or paused is not gone, so look again for a while; the learner can
+	 *  end the job or pick another model meanwhile. Bounded, because a refusal
+	 *  that never clears must still end the job. */
+	async function waitForChatGPTList(jobId: string, kind: JobKind, reload: () => Promise<ChatGPTListState>): Promise<ChatGPTListState> {
+		loadingModels.add(jobId);
+		try {
+			for (let look = 1; ; look++) {
+				const state = await reload().catch((error: unknown): ChatGPTListState => {
+					console.warn(`[job ${jobId}] the ChatGPT model list could not be loaded:`, error);
+					return "unavailable";
+				});
+				if (state !== "unavailable" || look === CHATGPT_LIST_LOOKS || !stillRunning(jobId)) return state;
+				if (look === 1) jobStore.updateJob(jobId, { activity: "waiting for the ChatGPT connection" });
+				await new Promise<void>((resolve) => { setTimeout(resolve, CHATGPT_LIST_RETRY_MS).unref?.(); });
+				const engine = pickEngine(kind);
+				if (!stillRunning(jobId) || !engine || !("unavailable" in engine && engine.chatgpt)) return state;
+			}
+		} finally { loadingModels.delete(jobId); }
+	}
+
+	async function runJob(jobId: string, input?: JobToolInput, list?: ChatGPTListState): Promise<void> {
+		if (loadingModels.has(jobId)) return;
 		const job = jobStore.getJob(jobId);
 		if (!job) {
 			console.error(`[job ${jobId}] not found — nothing to run`);
@@ -259,6 +298,15 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			const envelope = modelsNotConfigured([tier]);
 			console.info(`[job ${jobId}] refused — ${JSON.stringify(envelope)}`);
 			await refuse(`${envelope.error} (missing: ${tier})`);
+			return;
+		}
+		if ("unavailable" in engine) {
+			if (engine.chatgpt && !list && deps.reloadModels) {
+				return runJob(jobId, input, await waitForChatGPTList(jobId, job.kind, deps.reloadModels));
+			}
+			const reason = !engine.chatgpt || !list || list === "ready" ? engine.unavailable : list === "signed-out" ? CHATGPT_SIGNED_OUT : CHATGPT_UNREACHABLE;
+			console.info(`[job ${jobId}] refused — ${reason}`);
+			await refuse(reason);
 			return;
 		}
 		// Key presence (2026-09-25): the engine exists, but its provider's
@@ -580,7 +628,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		}
 	}
 
-	return { runJob };
+	return { runJob: (jobId, input) => runJob(jobId, input) };
 }
 
 // ─── module-level pure helpers ──────────────────────────────────────────────

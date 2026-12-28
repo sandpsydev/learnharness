@@ -143,7 +143,14 @@ export function createPlacementService(deps: PlacementServiceDeps) {
 	/** One pass: place unplaced facts, batch after batch, until none are left or a batch fails. */
 	async function runPass(options: { retryCleared?: boolean; signal?: AbortSignal } = {}): Promise<PassOutcome> {
 		if (s.running) return { started: false, reason: "busy" };
-		const engine = deps.engine();
+		let engine: PiEngine | undefined;
+		try { engine = deps.engine(); }
+		catch (err) {
+			// The saved model is gone (a removed or disconnected sign-in): wait like any other missing model.
+			s.problem = err instanceof ProviderKeyMissingError ? "no-key" : "no-model";
+			s.retryAt = deps.now().getTime() + NO_MODEL_RETRY_MS;
+			return { started: false, reason: s.problem };
+		}
 		if (!engine) {
 			s.problem = "no-model";
 			s.retryAt = deps.now().getTime() + NO_MODEL_RETRY_MS;

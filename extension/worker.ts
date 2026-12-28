@@ -113,7 +113,9 @@ async function focusExpert(automatic = false) {
     }
     if (tab?.id !== undefined) {
       // A page that is mid-redirect may be passing through another address; submit() waits for it.
-      if (!isExpertUrl(tab.url ?? "") && tab.status !== "loading") throw new Error("The managed Expert AI tab is on a sign-in or different page. Sign in there, then retry.");
+      // One that settled elsewhere (an expired sign-in) is taken back to Expert AI once per question:
+      // the learner may have signed in since, in another tab. If not, submit() reports the sign-in page.
+      if (!isExpertUrl(tab.url ?? "") && tab.status !== "loading") await chrome.tabs.update(tab.id, { url: (await config()).expertUrl });
       if (tab.windowId === state.managedWindowId) return tab.id;
       // A managed page from before it had its own window is a hidden background tab; give it one.
       const win = await chrome.windows.create({ tabId: tab.id, ...MANAGED_WINDOW });
@@ -313,6 +315,11 @@ async function handle(message: Request, sender: chrome.runtime.MessageSender) {
       void automaticTick().catch(notice);
       return null;
     }
+    case "resume": {
+      await controller.settingsChanged(async () => (await config()).automatic !== false);
+      void automaticTick().catch(notice);
+      return null;
+    }
     case "state": return read();
     case "ping": return (await controllerPortApi()).ping();
     case "queue": return (await controllerPortApi()).queue();
@@ -335,7 +342,13 @@ async function notice(error: unknown) { await write({ ...await read(), notice: e
 const AUTOMATIC_ALARM = "expert-ai-queue";
 async function automaticTick() {
   const settings = await config();
-  if (settings.automatic !== false && settings.token) await controller.automaticTick();
+  if (!settings.token) return;
+  const automatic = settings.automatic !== false;
+  if (automatic) await controller.automaticTick();
+  // Sent even while paused or switched off: silence would look the same as nothing to ask.
+  // An older or closed app does not take this call, which changes nothing here.
+  const paused = automatic ? (await read()).automaticPaused : undefined;
+  await new VerifyApi(settings).status({ automatic, ...(paused ? { paused } : {}) }).catch(() => {});
 }
 async function ensureAlarm() {
   if (!(await chrome.alarms.get(AUTOMATIC_ALARM))) await chrome.alarms.create(AUTOMATIC_ALARM, { periodInMinutes: 1 });

@@ -35,6 +35,10 @@ import {
 
 const POLL_MS = 1500;
 const SAVE_DEBOUNCE_MS = 700;
+/** Edits that could not be saved are tried again this often. */
+const SAVE_RETRY_MS = 3000;
+/** A save with no answer by then counts as failed, so Close never hangs. */
+const SAVE_TIMEOUT_MS = 8000;
 
 const field =
 	"w-full rounded-sm border border-border/70 bg-background px-2 py-1.5 text-xs leading-relaxed text-foreground outline-none focus:border-foreground/40";
@@ -181,6 +185,8 @@ export function AnkiReviewBody({
 	pushError,
 	summary,
 	resumed,
+	notice = null,
+	unsaved = null,
 	onCardChange,
 	onCardDelete,
 	onDeckOverride,
@@ -202,6 +208,10 @@ export function AnkiReviewBody({
 	summary: PushSummaryView | null;
 	/** True when an earlier unsent draft was reopened instead of drafting anew. */
 	resumed: boolean;
+	/** Why these cards are not a normal finished draft (cut short, or new ones could not be made). */
+	notice?: string | null;
+	/** Set while the learner's latest edits are not saved. */
+	unsaved?: string | null;
 	onCardChange: (next: AnkiCard) => void;
 	onCardDelete: (id: string) => void;
 	onDeckOverride: (v: string) => void;
@@ -248,7 +258,13 @@ export function AnkiReviewBody({
 
 			{phase === "ready" && (
 				<>
-					{resumed && (
+					{notice && (
+						<p role="alert" data-testid="anki-notice" className="mt-3 rounded-sm border border-border/60 px-3 py-2 text-xs text-foreground">
+							{notice}{" "}
+							<button type="button" data-testid="anki-redraft" onClick={onRedraft} disabled={pushing} className="underline underline-offset-2 disabled:opacity-40">Draft new ones instead</button>
+						</p>
+					)}
+					{resumed && !notice && (
 						<p data-testid="anki-resumed" className="mt-3 text-xs text-muted-foreground">
 							These are cards you drafted earlier and haven’t sent yet.{" "}
 							<button type="button" data-testid="anki-redraft" onClick={onRedraft} className="underline underline-offset-2 hover:text-foreground">Draft new ones instead</button>
@@ -268,6 +284,9 @@ export function AnkiReviewBody({
 								/>
 							))}
 						</ul>
+					)}
+					{unsaved && !pushError && (
+						<p role="alert" data-testid="anki-unsaved" className="mt-3 rounded-sm border border-border/60 px-3 py-2 text-xs text-foreground">{unsaved}</p>
 					)}
 					{pushError && (
 						<p role="alert" data-testid="anki-push-error" className="mt-3 rounded-sm border border-border/60 px-3 py-2 text-xs text-foreground">{pushError}</p>
@@ -323,54 +342,84 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 	const [pushing, setPushing] = useState(false);
 	const [pushError, setPushError] = useState<string | null>(null);
 	const [summary, setSummary] = useState<PushSummaryView | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
+	const [unsaved, setUnsaved] = useState<string | null>(null);
+	/** Close was pressed while the edits could not be saved: the next one leaves without them. */
+	const [askLeave, setAskLeave] = useState(false);
 	const backdropDismiss = useBackdropDismiss(() => {
-		if (!pushing) onClose();
+		if (!pushing) void close();
 	});
 	const draftId = useRef<string | null>(null);
 	const dirty = useRef(false);
+	/** The panel was closed: a save still on its way must not start trying again. */
+	const left = useRef(false);
+	/** Counts edits, so a save knows whether another came in while it was on its way. */
+	const edits = useRef(0);
+	/** The draft "Draft new ones instead" set aside: shown again if no new cards come. */
+	const previous = useRef<AnkiDraft | null>(null);
 	const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const cardsRef = useRef<AnkiCard[]>([]);
 	cardsRef.current = cards;
 	const originKey = origin ? originKeyOf(origin) : null;
 
+	const show = useCallback((d: AnkiDraft, why: string | null) => {
+		previous.current = null;
+		draftId.current = d.id;
+		setDraft(d);
+		setCards(d.cards);
+		setNotice(why);
+		setPhase("ready");
+	}, []);
+
+	/** No new cards: back to the ones set aside, or the plain error. */
+	const failed = useCallback((message: string) => {
+		if (previous.current) {
+			show(previous.current, `No new cards could be made, so your earlier cards are still here. ${message}`);
+			return;
+		}
+		setError(message);
+		setPhase("error");
+	}, [show]);
+
 	const adopt = useCallback((d: AnkiDraft) => {
 		draftId.current = d.id;
 		setDraft(d);
-		if (d.status === "ready") {
-			setPhase("ready");
-			setCards(d.cards);
-		} else if (d.status === "error") {
-			setPhase("error");
-			setError(d.error ?? "Drafting failed.");
-		} else {
+		if (d.status === "generating") {
 			setPhase("generating");
+		} else if (d.status === "ready") {
+			if (d.cards.length === 0 && previous.current) failed("Nothing in this material gave a card.");
+			else show(d, null);
+		} else if (d.cards.length > 0) {
+			const kept = previous.current ? " Your earlier cards come back once you send or discard these." : "";
+			show(d, `Drafting stopped early, so these are only some of the cards. ${d.error ?? ""}${kept}`);
+		} else {
+			failed(d.error ?? "Drafting failed.");
 		}
-	}, []);
+	}, [show, failed]);
 
-	const startNew = useCallback(async () => {
+	const startNew = useCallback(async (replaces?: string) => {
 		if (!origin) return;
 		setPhase("starting");
 		setError(null);
 		setResumed(false);
+		setNotice(null);
 		setSummary(null);
 		setPushError(null);
 		try {
 			const res = await fetch("/api/anki/drafts", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ origin }),
+				body: JSON.stringify({ origin, replaces }),
 			});
 			if (!res.ok) {
-				setError(await errorText(res));
-				setPhase("error");
+				failed(await errorText(res));
 				return;
 			}
 			adopt(((await res.json()) as { draft: AnkiDraft }).draft);
 		} catch {
-			setError("Couldn’t reach the app. Try again.");
-			setPhase("error");
+			failed("Couldn’t reach the app. Try again.");
 		}
-	}, [origin, adopt]);
+	}, [origin, adopt, failed]);
 
 	// Opening: reuse a running or unsent draft for this origin, else start one.
 	useEffect(() => {
@@ -378,7 +427,12 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 		let cancelled = false;
 		draftId.current = null;
 		dirty.current = false;
+		left.current = false;
+		previous.current = null;
 		setDraft(null);
+		setNotice(null);
+		setUnsaved(null);
+		setAskLeave(false);
 		setCards([]);
 		setDeckOverride("");
 		void (async () => {
@@ -386,8 +440,9 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 				const res = await fetch(`/api/anki/drafts?originKey=${encodeURIComponent(originKey)}`);
 				if (res.ok) {
 					const { drafts } = (await res.json()) as { drafts: AnkiDraft[] };
-					const reusable = drafts.find(
-						(d) => d.status === "generating" || (d.status === "ready" && d.cards.some((c) => c.push?.status !== "added")),
+					const reusable = drafts.filter((d) => d.status !== "error" || d.cards.length > 0).find(
+						// A failed draft counts only while it is the newest: an older one was already redone.
+						(d, i) => d.status === "generating" || ((d.status === "ready" || i === 0) && d.cards.some((c) => c.push?.status !== "added")),
 					);
 					if (reusable && !cancelled) {
 						adopt(reusable);
@@ -413,7 +468,7 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 		const timer = setInterval(() => {
 			void fetch(`/api/anki/drafts/${id}`)
 				.then((r) => (r.ok ? (r.json() as Promise<{ draft: AnkiDraft }>) : null))
-				.then((body) => body && adopt(body.draft))
+				.then((body) => body && draftId.current === id && adopt(body.draft))
 				.catch(() => undefined);
 		}, POLL_MS);
 		return () => clearInterval(timer);
@@ -422,31 +477,60 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 	const save = useCallback(async (): Promise<boolean> => {
 		const id = draftId.current;
 		if (!id) return true;
-		dirty.current = false;
+		const sent = edits.current;
+		let problem: string | null = null;
+		let retry = true;
 		try {
 			const res = await fetch(`/api/anki/drafts/${id}`, {
 				method: "PUT",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ cards: cardsRef.current }),
+				signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
 			});
-			return res.ok;
+			if (!res.ok) {
+				problem = await errorText(res);
+				retry = res.status >= 500;
+			}
 		} catch {
-			return false;
+			problem = "The app can’t be reached.";
 		}
+		if (draftId.current !== id) return problem === null; // another draft is on screen now
+		if (problem === null) {
+			if (edits.current === sent) dirty.current = false;
+			setUnsaved(null);
+			setAskLeave(false);
+			return true;
+		}
+		if (left.current) return false; // closed without these changes: stop trying
+		if (edits.current > 0) dirty.current = true;
+		setUnsaved(`Your latest changes aren’t saved yet. ${problem}${retry ? " It will keep trying while this is open." : ""}`);
+		if (saveTimer.current) clearTimeout(saveTimer.current);
+		if (retry) saveTimer.current = setTimeout(() => void save(), SAVE_RETRY_MS);
+		return false;
 	}, []);
 
 	const scheduleSave = useCallback(() => {
+		left.current = false;
 		dirty.current = true;
+		edits.current++;
 		if (saveTimer.current) clearTimeout(saveTimer.current);
 		saveTimer.current = setTimeout(() => void save(), SAVE_DEBOUNCE_MS);
 	}, [save]);
 
-	// Closing flushes pending edits.
-	const close = useCallback(() => {
+	// Closing saves pending edits first. When they can't be saved the panel stays open once and says so.
+	const close = useCallback(async () => {
+		while (dirty.current) {
+			if (saveTimer.current) clearTimeout(saveTimer.current);
+			if (await save()) continue;
+			if (askLeave) break;
+			setAskLeave(true);
+			return;
+		}
 		if (saveTimer.current) clearTimeout(saveTimer.current);
-		if (dirty.current) void save();
+		dirty.current = false;
+		left.current = true;
 		onClose();
-	}, [onClose, save]);
+	}, [askLeave, onClose, save]);
 
 	useEffect(() => {
 		if (!origin) return;
@@ -454,7 +538,7 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 			if (e.key === "Escape" && !pushing) {
 				e.preventDefault();
 				e.stopPropagation();
-				close();
+				void close();
 			}
 		};
 		// Capture phase: when opened over another dialog (Settings → Library),
@@ -509,11 +593,13 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 	};
 
 	const redraft = async () => {
-		const id = draftId.current;
-		if (id) await fetch(`/api/anki/drafts/${id}`, { method: "DELETE" }).catch(() => undefined);
+		if (saveTimer.current) clearTimeout(saveTimer.current);
+		if (dirty.current && !(await save())) return; // the unsaved note is on screen
+		// The old cards stay until the new ones are ready (the server deletes them then).
+		previous.current = draft && { ...draft, cards: cardsRef.current };
 		draftId.current = null;
 		setCards([]);
-		await startNew();
+		await startNew(previous.current?.id);
 	};
 
 	if (!origin) return null;
@@ -531,6 +617,8 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 				pushError={pushError}
 				summary={summary}
 				resumed={resumed}
+				notice={notice}
+				unsaved={unsaved && askLeave ? `${unsaved} Close again to leave without them.` : unsaved}
 				onCardChange={(next) => {
 					setCards((prev) => prev.map((c) => (c.id === next.id ? next : c)));
 					scheduleSave();
@@ -545,7 +633,7 @@ export function AnkiDialog({ origin, onClose }: { origin: AnkiOrigin | null; onC
 				onRedraft={() => void redraft()}
 				onStop={() => void stop()}
 				onDiscard={() => void discard()}
-				onClose={close}
+				onClose={() => void close()}
 			/>
 		</div>,
 		document.body,

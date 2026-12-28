@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createNotifyHub, wireSource, type NotifySource } from "../components/server-events.tsx";
+import { createNotifyHub, HIDDEN_RELEASE_MS, keepConnected, openEventsChannel, REOPEN_MS, wireSource, type NotifySource } from "../components/server-events.tsx";
 
 /** A source the test drives by hand — recordable, closable, honest. */
 function fakeSource() {
@@ -62,7 +62,9 @@ describe("notify hub + wireSource (the client channel wiring)", () => {
 		wireSource(src, hub);
 		let resyncs = 0;
 		hub.onResync(() => resyncs++);
+		assert.equal(hub.opened(), false);
 		src.open();
+		assert.equal(hub.opened(), true, "a chat mounted from now on treats the next open as a reconnect");
 		src.open(); // the reconnect case: same callback, fired again
 		assert.equal(resyncs, 2);
 	});
@@ -105,4 +107,92 @@ describe("notify hub + wireSource (the client channel wiring)", () => {
 		disconnect();
 		assert.equal(src.closed, true, "the effect's cleanup closes the source");
 	});
+});
+
+describe("staying connected only while the page can be seen", () => {
+	function setup(startVisible = true) {
+		let visible = startVisible;
+		let changed = () => {};
+		const sources: Array<ReturnType<typeof fakeSource> & { die(): void }> = [];
+		const hub = createNotifyHub();
+		let resyncs = 0;
+		hub.onResync(() => resyncs++);
+		const disconnect = keepConnected(() => {
+			let dead = () => {};
+			const src = Object.assign(fakeSource(), { onDead: (cb: () => void) => { dead = cb; }, die: () => dead() });
+			sources.push(src);
+			return src;
+		}, hub, { visible: () => visible, onChange: (cb) => { changed = cb; return () => { changed = () => {}; }; } });
+		return { sources, disconnect, resyncs: () => resyncs, show: (v: boolean) => { visible = v; changed(); }, open: () => sources.filter((s) => !s.closed).length };
+	}
+
+	it("a tab left in the background lets go of its connection, and catches up when shown again", (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const p = setup();
+		p.sources[0]!.open();
+		p.show(false);
+		t.mock.timers.tick(HIDDEN_RELEASE_MS - 1);
+		assert.equal(p.open(), 1, "a quick switch away keeps it");
+		t.mock.timers.tick(1);
+		assert.equal(p.open(), 0);
+		p.show(true);
+		assert.equal(p.open(), 1);
+		p.sources[1]!.open();
+		assert.equal(p.resyncs(), 2);
+		p.disconnect();
+		assert.equal(p.open(), 0);
+	});
+
+	it("coming back in time keeps the same connection; a tab opened in the background waits", (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const p = setup();
+		p.show(false);
+		t.mock.timers.tick(1000);
+		p.show(true);
+		t.mock.timers.tick(HIDDEN_RELEASE_MS);
+		assert.equal(p.sources.length, 1);
+		assert.equal(p.open(), 1);
+		const background = setup(false);
+		assert.equal(background.sources.length, 0);
+		background.show(true);
+		assert.equal(background.open(), 1);
+	});
+
+	it("replaces a connection the browser gave up on, until one holds or the page goes away", (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const p = setup();
+		p.sources[0]!.die();
+		assert.equal(p.sources.length, 1, "not in a tight loop");
+		t.mock.timers.tick(REOPEN_MS);
+		assert.equal(p.sources.length, 2);
+		p.sources[1]!.die();
+		p.disconnect();
+		t.mock.timers.tick(REOPEN_MS);
+		assert.equal(p.sources.length, 2);
+	});
+});
+
+it("a real channel the browser has given up on is reported dead; one it is still retrying is not", () => {
+	class FakeEventSource {
+		static CLOSED = 2;
+		static last: FakeEventSource;
+		readyState = 0;
+		onerror: (() => void) | null = null;
+		constructor() { FakeEventSource.last = this; }
+		close() {}
+		addEventListener() {}
+	}
+	const real = globalThis.EventSource;
+	globalThis.EventSource = FakeEventSource as never;
+	try {
+		let dead = 0;
+		openEventsChannel().onDead?.(() => { dead++; });
+		FakeEventSource.last.onerror?.();
+		assert.equal(dead, 0);
+		FakeEventSource.last.readyState = 2;
+		FakeEventSource.last.onerror?.();
+		assert.equal(dead, 1);
+	} finally {
+		globalThis.EventSource = real;
+	}
 });

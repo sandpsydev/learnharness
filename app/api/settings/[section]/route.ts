@@ -138,7 +138,12 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// Read-modify-write ONE section of the record; everything else rides
 	// along untouched (other sections, unknown keys — sanitize preserves).
 	const next = { ...record, [section]: sectionOut };
-	writeSettingsRecord(next);
+	try {
+		writeSettingsRecord(next);
+	} catch (err) {
+		console.error("[settings] save failed:", err);
+		return Response.json({ error: `Your change was not saved: ${err instanceof Error ? err.message : String(err)}` }, { status: 500 });
+	}
 	// The Obsidian copy starts (or stops) as soon as its folder changes.
 	if (section === "obsidian") obsidianSync.notify();
 	return Response.json({ settings: next });

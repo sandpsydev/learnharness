@@ -27,5 +27,7 @@ export class VerifyApi {
   async queue(): Promise<QueueItem[]> { return (await this.call<{ items: QueueItem[] }>("queue")).items; }
   asked(id: string) { return this.call(`queue/${encodeURIComponent(id)}/asked`, {}); }
   answer(id: string, answer: Answer) { return this.call<{ next: QueueItem | null }>(`queue/${encodeURIComponent(id)}/answer`, answer); }
+  /** Tell the app whether automatic asking is running, so it can say when questions have stopped going out. */
+  status(status: { automatic: boolean; paused?: string }) { return this.call("status", status); }
   highlight(highlight: Highlight) { return this.call("highlights", highlight); }
 }

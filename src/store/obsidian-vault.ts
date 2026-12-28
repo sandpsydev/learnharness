@@ -101,14 +101,15 @@ export function createVault(vaultPath: string): VaultPort & { appRoot: string } 
 		return target;
 	}
 
-	function scan(): Array<{ path: string; text: string }> {
-		const out: Array<{ path: string; text: string }> = [];
+	function scan(): Array<{ path: string; text?: string }> {
+		const out: Array<{ path: string; text?: string }> = [];
 		const walk = (dir: string, rel: string, depth: number): void => {
 			if (depth > MAX_SCAN_DEPTH) return;
 			let entries: fs.Dirent[];
 			try {
 				entries = fs.readdirSync(dir, { withFileTypes: true });
-			} catch {
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException).code !== "ENOENT") out.push({ path: rel || "the LearnHarness folder" });
 				return;
 			}
 			for (const entry of entries) {
@@ -120,7 +121,7 @@ export function createVault(vaultPath: string): VaultPort & { appRoot: string } 
 					try {
 						out.push({ path: childRel, text: fs.readFileSync(path.join(dir, entry.name), "utf-8") });
 					} catch {
-						/* unreadable right now — skip, never guess */
+						out.push({ path: childRel }); // unreadable right now: the reconciler works around it
 					}
 				}
 			}

@@ -90,7 +90,7 @@ export function questionBox(doc: Document): HTMLElement {
   return box;
 }
 export const SIGNED_OUT_HELP = "Expert AI is showing its sign-in page instead of its start screen.";
-export const LOADING_HELP = "The Expert AI page was still loading its start screen after 30 seconds, so nothing was filled in. Check the window's connection; it will be tried again when you save extension settings.";
+export const LOADING_HELP = "The Expert AI page was still loading its start screen after 30 seconds, so nothing was filled in. Check the window's connection; it will be tried again when you click Resume in the extension popup.";
 /** The managed page is genuinely on a sign-in screen, as opposed to still loading. */
 export class SignedOutError extends Error {
   constructor() { super(SIGNED_OUT_HELP); }

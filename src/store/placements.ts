@@ -16,6 +16,7 @@ import { isOrganSystem } from "../core/contracts/graph.ts";
 import { isPlacementAspect, type PlacementLine, type PlacerRun } from "../core/contracts/placement.ts";
 import type { PlacementStore, PlacerJournalStore } from "../core/ports.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
+import { appendLines } from "./safe-file.ts";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const isString = (v: unknown): v is string => typeof v === "string";
@@ -83,7 +84,7 @@ export function createPlacementStore(file: string = PLACEMENTS_FILE): PlacementS
 			if (lines.length === 0) return;
 			fs.mkdirSync(path.dirname(file), { recursive: true });
 			ensureGraphFormat();
-			fs.appendFileSync(file, lines.map((l) => `${JSON.stringify(l)}\n`).join(""), "utf-8");
+			appendLines(file, lines.map((l) => `${JSON.stringify(l)}\n`).join(""));
 		},
 		rewrite(lines) {
 			writeAtomic(file, lines.map((l) => JSON.stringify(l)).join("\n") + (lines.length > 0 ? "\n" : ""));

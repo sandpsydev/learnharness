@@ -5,6 +5,7 @@
  *   Starts drafting cards in the background and answers at once with the
  *   draft ({status:"generating"}); poll GET /api/anki/drafts/[id]. Asked again
  *   for an origin that is still being drafted, it answers that draft.
+ *   `replaces` (a draft id) is an earlier draft to delete once the new cards are ready.
  * GET  /api/anki/drafts?originKey=…   the drafts (newest first), optionally of one origin.
  */
 import { anki } from "@/src/server";
@@ -20,8 +21,8 @@ export async function POST(request: Request) {
 		return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	}
 	try {
-		const origin = typeof body === "object" && body !== null ? (body as { origin?: unknown }).origin : undefined;
-		const out = await anki.start(origin);
+		const { origin, replaces } = (typeof body === "object" && body !== null ? body : {}) as { origin?: unknown; replaces?: unknown };
+		const out = await anki.start(origin, replaces);
 		if (!out.ok) return Response.json({ error: out.error, code: out.code }, { status: out.status });
 		return Response.json({ draft: out.draft, reused: out.reused });
 	} catch (err) {

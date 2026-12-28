@@ -15,7 +15,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 	if (body?.status !== "open" && body?.status !== "done") {
 		return Response.json({ error: 'status must be "open" or "done"' }, { status: 400 });
 	}
-	const capture = stores.captureStore.update(id, { status: body.status });
+	// Reopening drops the used session, or the next look at the queue would mark it done again.
+	const capture = stores.captureStore.update(id, body.status === "open" ? { status: "open", chatId: undefined } : { status: "done" });
 	if (!capture) return Response.json({ error: "Not found" }, { status: 404 });
 	return Response.json({ capture });
 }

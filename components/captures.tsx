@@ -12,6 +12,7 @@ import { MAX_CAPTURE_CHARS } from "@/src/core";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, PlayIcon, Trash2Icon } from "lucide-react";
+import { readDraft, saveDraft } from "@/components/draft-storage";
 import { OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "@/components/opening-prompt";
 import { selectedModelUnavailable, useModelSetup } from "@/components/setup-cta";
 import { TimeBudgetPicker, useTimeBudget, withTimeBudget } from "@/components/time-budget";
@@ -20,6 +21,22 @@ const REFRESH_MS = 15_000;
 
 /** The reminder on every capture box (owner decision: patient privacy). */
 export const NO_PATIENT_IDENTIFIERS = "No patient identifiers — no names, hospital numbers or dates of birth.";
+/** The box's draft, and the id of its last save that has no answer yet. */
+const DRAFT = "capture";
+const UNANSWERED = "capture-save";
+
+/** The id sent with a save. The same text gets the same id until a save of it
+ *  is answered, also after a reload, so trying again cannot store it twice. */
+function requestIdFor(text: string): string {
+	try {
+		const last = JSON.parse(readDraft(UNANSWERED) || "null") as { text?: unknown; id?: unknown } | null;
+		if (last?.text === text && typeof last.id === "string") return last.id;
+	} catch { /* damaged: use a new id */ }
+	const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12).padEnd(10, "0")}`;
+	saveDraft(UNANSWERED, JSON.stringify({ text, id }));
+	return id;
+}
+
 const SETUP_FIRST = "Set up your models on the Mac first, then try again.";
 
 export function useCaptures(initialConfigured = true) {
@@ -28,6 +45,8 @@ export function useCaptures(initialConfigured = true) {
 	const [captures, setCaptures] = useState<CaptureItem[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [busyId, setBusyId] = useState<string | null>(null);
+	// A ref, not `busyId`: two taps in one tick both see the old state.
+	const startingRef = useRef(false);
 	// How long the learner has; remembered, and added to the opening message of
 	// whatever session starts from here.
 	const [budget, setBudget] = useTimeBudget();
@@ -72,13 +91,14 @@ export function useCaptures(initialConfigured = true) {
 			const res = await fetch("/api/captures", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ text }),
+				body: JSON.stringify({ text, requestId: requestIdFor(text) }),
 			});
 			const body = (await res.json()) as { capture?: CaptureItem; error?: string };
 			if (!res.ok || !body.capture) {
 				setError(body.error ?? "Couldn't save that. Try again.");
 				return null;
 			}
+			saveDraft(UNANSWERED, "");
 			await refresh();
 			return body.capture;
 		} catch {
@@ -99,6 +119,7 @@ export function useCaptures(initialConfigured = true) {
 
 	/** Start a teaching session on a capture, then open it. */
 	const start = useCallback(async (id: string) => {
+		if (startingRef.current) return;
 		if (catalog) {
 			const strong = catalog.slots.strong?.model;
 			if (!configured || zeroKeys || selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
@@ -106,46 +127,63 @@ export function useCaptures(initialConfigured = true) {
 				return;
 			}
 		}
+		startingRef.current = true;
 		setBusyId(id);
 		setError(null);
 		try {
 			const res = await fetch(`/api/captures/${id}/start`, { method: "POST" });
-			const body = (await res.json()) as { id?: unknown; text?: unknown };
+			const body = (await res.json()) as { id?: unknown; text?: unknown; started?: unknown };
 			if (!res.ok || typeof body.id !== "string" || typeof body.text !== "string" || !/^[A-Za-z0-9_-]+$/.test(body.id)) {
 				throw new Error("start failed");
 			}
-			if (!stashOpeningPrompt(body.id, withTimeBudget(body.text, budget))) throw new Error("stash failed");
+			// Already in use (started on another device): open it, never send the question again.
+			if (body.started !== true && !stashOpeningPrompt(body.id, withTimeBudget(body.text, budget))) throw new Error("stash failed");
 			router.push(`/chat/${body.id}`);
 		} catch {
 			setError(OPENING_PROMPT_FAILURE);
 			setBusyId(null);
+			startingRef.current = false;
+			void refresh();
 		}
-	}, [catalog, configured, zeroKeys, router, budget]);
+	}, [catalog, configured, zeroKeys, router, budget, refresh]);
 
 	return { captures, error, busyId, add, markDone, remove, start, refresh, budget, setBudget };
 }
 
 type CaptureActions = Pick<ReturnType<typeof useCaptures>, "markDone" | "remove" | "start" | "busyId" | "budget" | "setBudget">;
 
+/** How long "Delete?" waits for its second tap. */
+const CONFIRM_MS = 5_000;
+
 const ROW_BUTTON =
 	"flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-md border border-border bg-card px-3 font-ui text-xs text-foreground transition-colors hover:bg-accent disabled:opacity-40";
 
 /** One capture: the text, then Start / Done / Delete. Tap targets are 44px so a
- *  thumb can hit them on the ward. */
+ *  thumb can hit them on the ward. Delete takes a second tap: it sits beside
+ *  Done and cannot be undone. */
 export function CaptureRow({ capture, actions }: { capture: CaptureItem; actions: CaptureActions }) {
 	const busy = actions.busyId === capture.id;
+	const [confirming, setConfirming] = useState(false);
+	useEffect(() => {
+		if (!confirming) return;
+		const timer = setTimeout(() => setConfirming(false), CONFIRM_MS);
+		return () => clearTimeout(timer);
+	}, [confirming]);
 	return (
 		<li data-testid="capture-row" className="flex flex-col gap-2 rounded-lg border border-border bg-card/60 p-3">
 			<p className="whitespace-pre-wrap break-words text-sm leading-snug">{capture.text}</p>
+			{capture.chatId && (
+				<p data-testid="capture-unsent" className="text-xs text-muted-foreground">Its session is open, but this question was not sent yet.</p>
+			)}
 			<div className="flex flex-wrap gap-2">
 				<button type="button" disabled={busy} onClick={() => void actions.start(capture.id)} className={ROW_BUTTON} data-testid="capture-start">
-					<PlayIcon aria-hidden="true" className="size-3.5" /> Start session
+					<PlayIcon aria-hidden="true" className="size-3.5" /> {capture.chatId ? "Continue session" : "Start session"}
 				</button>
 				<button type="button" disabled={busy} onClick={() => void actions.markDone(capture.id)} className={ROW_BUTTON} data-testid="capture-done">
 					<CheckIcon aria-hidden="true" className="size-3.5" /> Done
 				</button>
-				<button type="button" disabled={busy} onClick={() => void actions.remove(capture.id)} aria-label="Delete capture" className={ROW_BUTTON} data-testid="capture-delete">
-					<Trash2Icon aria-hidden="true" className="size-3.5" />
+				<button type="button" disabled={busy} onClick={() => (confirming ? void actions.remove(capture.id) : setConfirming(true))} aria-label={confirming ? "Tap again to delete" : "Delete capture"} className={ROW_BUTTON} data-testid="capture-delete">
+					<Trash2Icon aria-hidden="true" className="size-3.5" />{confirming && " Delete?"}
 				</button>
 			</div>
 		</li>
@@ -250,20 +288,39 @@ export function StudyQueue() {
 }
 
 /** The capture box: a text area, the privacy reminder, Save and Save & start.
+ *  What is typed is kept on this device until it is saved.
  *  16px text (text-base) so iOS Safari doesn't zoom the page on focus. */
 export function CaptureBox({ state, autoFocus = true }: { state: ReturnType<typeof useCaptures>; autoFocus?: boolean }) {
 	const [text, setText] = useState("");
+	const textRef = useRef("");
+	const write = (value: string) => {
+		textRef.current = value;
+		setText(value);
+		saveDraft(DRAFT, value);
+	};
+	// After mount, so the server's page and the first render agree.
+	useEffect(() => {
+		const kept = readDraft(DRAFT);
+		if (!kept || textRef.current) return;
+		textRef.current = kept;
+		setText(kept);
+	}, []);
 	const [saving, setSaving] = useState(false);
 	const areaRef = useRef<HTMLTextAreaElement>(null);
 	const trimmed = text.trim();
+	const over = trimmed.length - MAX_CAPTURE_CHARS;
+	const blocked = !trimmed || saving || over > 0;
 
 	const save = async (thenStart: boolean) => {
-		if (!trimmed || saving) return;
+		if (blocked) return;
+		const sent = text;
 		setSaving(true);
 		const capture = await state.add(trimmed);
 		setSaving(false);
 		if (!capture) return; // the draft stays; state.error says why
-		setText("");
+		// Only what was saved goes: more may have been typed meanwhile.
+		const now = textRef.current;
+		if (now.startsWith(sent)) write(now.slice(sent.length).trimStart());
 		if (thenStart) await state.start(capture.id);
 		else areaRef.current?.focus();
 	};
@@ -280,27 +337,31 @@ export function CaptureBox({ state, autoFocus = true }: { state: ReturnType<type
 			<textarea
 				ref={areaRef}
 				value={text}
-				onChange={(e) => setText(e.target.value)}
-				maxLength={MAX_CAPTURE_CHARS}
+				onChange={(e) => write(e.target.value)}
 				rows={4}
 				autoFocus={autoFocus}
 				placeholder="A question or topic to look at later…"
 				aria-label="Capture a question or topic"
 				className="w-full resize-none rounded-xl border bg-card p-3 text-base leading-snug outline-none placeholder:text-muted-foreground focus:border-muted-foreground/50"
 			/>
+			{over > 0 && (
+				<p role="alert" data-testid="capture-too-long" className="text-sm text-destructive">
+					Too long to save by {over} {over === 1 ? "character" : "characters"}. The limit is {MAX_CAPTURE_CHARS}.
+				</p>
+			)}
 			<p data-testid="capture-privacy" className="text-xs text-muted-foreground">{NO_PATIENT_IDENTIFIERS} Text only.</p>
 			<TimeBudgetPicker value={state.budget} onChange={state.setBudget} className="flex flex-wrap items-center gap-1.5" />
 			<div className="flex gap-2">
 				<button
 					type="submit"
-					disabled={!trimmed || saving}
+					disabled={blocked}
 					className="min-h-11 flex-1 rounded-lg bg-primary px-4 font-ui text-sm text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
 				>
 					Save to queue
 				</button>
 				<button
 					type="button"
-					disabled={!trimmed || saving}
+					disabled={blocked}
 					onClick={() => void save(true)}
 					className="min-h-11 flex-1 rounded-lg border border-border bg-card px-4 font-ui text-sm transition-colors hover:bg-accent disabled:opacity-40"
 				>

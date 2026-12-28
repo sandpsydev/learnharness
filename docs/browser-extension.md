@@ -87,13 +87,23 @@ completely covered) is restored and brought forward first, as described above, s
 this is not a pause reason in normal use. Only if the page still is not visible
 after that attempt (about five seconds), automatic mode stops without filling
 anything and says the page is hidden; it does not ask you to sign in. Un-minimize
-or uncover the window and save settings to resume. Nothing is left to release.
+or uncover the window and click **Resume automatic asking** in the popup. Nothing is left to release.
 Reading a finished answer does not need the window to be visible; if a read
 fails while the page is hidden, the window is brought forward once for that read
 and focus is handed straight back, instead of pausing. The
 extension never signs in, dismisses a site pop-up, or resubmits a question that
-may have been sent. Fix the page or connection yourself, then open extension
-Settings and save with automatic mode on to resume.
+may have been sent. Fix the page or connection yourself, then click **Resume
+automatic asking** in the popup (saving extension Settings with automatic mode on
+does the same).
+
+If the managed window has drifted to another address, usually because the sign-in
+expired, the next question first takes that window back to Expert AI. So signing
+in again in any tab is enough. If the site still wants a sign-in, automatic mode
+pauses as above.
+
+Every minute the worker also tells the app whether automatic asking is running,
+paused (and why) or switched off (`POST /v1/status`). It does this while paused
+too, so the app can say that questions have stopped going out.
 
 ### Recording Send before it is pressed
 
@@ -234,7 +244,7 @@ The owner should check this first live automatic run:
    that, and focus should return to the window you were using.
 5. Test signed-out access or a site pop-up: nothing should fill or submit, the
    question should stay queued, and **!** plus a clear popup notice should appear.
-   Sign in/close the pop-up yourself and save settings to resume.
+   Sign in/close the pop-up yourself and click Resume in the popup.
 6. Turn automatic mode off: queued prompts and completed pending answers should
    wait. Try manual Ask, Copy prompt/manual return, Send and a highlight. Turn
    automatic mode on again to resume. A pending answer must not resubmit its prompt.

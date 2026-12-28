@@ -26,6 +26,10 @@ async function fixture(options: { automatic?: boolean; signedOut?: boolean; unce
   let appOffline = options.appOffline;
   let signedOut = options.signedOut;
   let bound: string | undefined;
+  const navigations: string[] = [];
+  const reports: Array<{ automatic: boolean; paused?: string }> = [];
+  let signInRequired = false;
+  let skipWaits = false, skipped = 0; // A clock that jumps over waits instead of sitting through them.
   // What the managed tab's page shows about the prompt, and whether it needs injecting first.
   let probeVerdict: "sent" | "not-sent" | "unknown" | "busy" = "unknown";
   let needsInjection = false;
@@ -60,7 +64,15 @@ async function fixture(options: { automatic?: boolean; signedOut?: boolean; unce
       async create() { assert.fail("automatic work opens a window of its own, never a background tab"); },
       async get(tabId: number) { if (!tabs.has(tabId)) throw new Error("Tab closed"); return tabs.get(tabId); },
       async query() { assert.fail("automatic work must not choose any existing learner tab"); },
-      async update() { assert.fail("automatic work must not activate a tab"); },
+      async update(tabId: number, value: { url?: string; active?: boolean }) {
+        assert.equal(tabId, 99, "only the managed tab may be navigated");
+        assert.equal(value.active, undefined, "automatic work must not activate a tab");
+        assert.equal(value.url, DEFAULT_CONFIG.expertUrl);
+        navigations.push(value.url!);
+        const tab = tabs.get(tabId)!;
+        tab.url = signInRequired ? "https://www.example.org/login" : value.url!;
+        return tab;
+      },
       async sendMessage(tabId: number, message: { type: string; prompt: string; requestId: string; automatic: boolean }) {
         assert.equal(tabId, 99);
         if (message.type === "lh-probe") {
@@ -121,7 +133,9 @@ async function fixture(options: { automatic?: boolean; signedOut?: boolean; unce
   async function boot() {
     listeners = {};
     runInNewContext((await bundle).outputFiles[0]!.text, {
-      chrome, URL, AbortSignal, crypto, setTimeout, console,
+      chrome, URL, AbortSignal, crypto, console,
+      Date: class extends Date { static now() { return Date.now() + skipped; } },
+      setTimeout: (callback: () => void, ms: number) => { if (!skipWaits) return setTimeout(callback, ms); skipped += ms; return setImmediate(callback); },
       fetch: async (url: string, init: RequestInit) => {
         assert.ok(url.startsWith("http://127.0.0.1:47615/v1/"), "all fetches must target the paired loopback API");
         assert.equal(new Headers(init.headers).get("Authorization"), "Bearer private-fixture-token");
@@ -130,6 +144,7 @@ async function fixture(options: { automatic?: boolean; signedOut?: boolean; unce
         if (appOffline) throw new Error("App not running yet");
         if (path === "ping") return Response.json({ ok: true, app: "learnharness", apiVersion: 1, authenticated: true });
         if (path === "queue") return Response.json({ ok: true, items: queue });
+        if (path === "status") { reports.push(JSON.parse(String(init.body))); return Response.json({ ok: true }); }
         const key = path.split("/")[1];
         if (path.endsWith("/asked")) queue.find((q) => q.id === key)!.status = "asked";
         if (path.endsWith("/answer")) {
@@ -161,6 +176,10 @@ async function fixture(options: { automatic?: boolean; signedOut?: boolean; unce
     fixReturn: () => { returnFails = false; },
     startApp: () => { appOffline = false; },
     loseBinding: () => { bound = undefined; },
+    navigations, reports,
+    /** The managed page drifted to a sign-in address, as after an expired session. */
+    drift: (needed: boolean) => { signInRequired = needed; tabs.get(99)!.url = "https://www.example.org/login"; },
+    expire: () => { skipWaits = true; },
     probes, injected: () => injected,
     probeSays: (verdict: typeof probeVerdict) => { probeVerdict = verdict; },
     needInjection: () => { needsInjection = true; },
@@ -211,10 +230,11 @@ test("signed-out automatic run pauses with badge, remains queued, and resumes on
   assert.equal(h.session.state!.active, undefined);
   assert.equal(h.queue[0]!.status, "queued");
   assert.equal(h.submissions.length, 0);
-  const calls = h.calls.length;
+  const work = () => h.calls.filter((c) => c !== "status").length;
+  const calls = work();
   h.signIn(); h.tick();
   await new Promise((r) => setImmediate(r));
-  assert.equal(h.calls.length, calls, "pause does not repeatedly try the page");
+  assert.equal(work(), calls, "pause does not repeatedly try the page");
   assert.equal((await h.send({ type: "save-config", config: h.local.config })).ok, true);
   await h.until(() => h.session.state?.active?.phase === "asked");
   assert.equal(h.submissions.length, 1);
@@ -223,7 +243,7 @@ test("signed-out automatic run pauses with badge, remains queued, and resumes on
 test("off switch blocks discovery and return; enabling resumes without resubmission", async () => {
   const h = await fixture({ automatic: false });
   h.tick(); await new Promise((r) => setImmediate(r));
-  assert.equal(h.calls.length, 0);
+  assert.deepEqual(h.calls.filter((c) => c !== "status"), []);
   await h.send({ type: "save-config", config: { ...h.local.config, automatic: true } });
   await h.until(() => h.session.state?.active?.phase === "asked");
   await h.send({ type: "save-config", config: { ...h.local.config, automatic: false } });
@@ -519,4 +539,65 @@ test("the same question cut off before Send twice pauses with a specific message
   await h.send({ type: "save-config", config: h.local.config });
   await h.until(() => h.session.state?.active?.phase === "asked");
   assert.equal(h.submissions.length, 1);
+});
+
+/** Ask and return both fixture questions' first one, leaving the managed window open and idle. */
+async function answeredOnce(h: Awaited<ReturnType<typeof fixture>>) {
+  h.tick();
+  await h.until(() => h.session.state?.active?.phase === "asked" && Boolean(h.session.state.notice));
+  h.ready(); h.tick();
+  await h.until(() => h.returns.length === 1 && !h.session.state?.active);
+}
+
+test("a managed window that drifted to a sign-in page is taken back to Expert AI, so signing in anywhere is enough", async () => {
+  const h = await fixture();
+  await answeredOnce(h);
+  h.drift(false); // The learner has already signed in, in a tab of their own.
+  h.tick();
+  await h.until(() => h.submissions.length === 2 || Boolean(h.session.state?.automaticPaused));
+  assert.equal(h.session.state?.automaticPaused, undefined);
+  assert.equal(h.navigations.length, 1, "taken back once");
+  assert.equal(h.submissions[1]!.prompt, "Explain the management approach for generic condition b.");
+});
+
+test("a paused extension keeps telling the app that it stopped and why, without touching the page", async () => {
+  const h = await fixture({ signedOut: true });
+  h.tick();
+  await h.until(() => h.reports.some((r) => r.paused));
+  assert.match(h.reports.at(-1)!.paused!, /Sign in/);
+  const told = h.reports.length, asked = h.calls.filter((c) => c === "queue").length;
+  h.tick();
+  await h.until(() => h.reports.length > told);
+  assert.equal(h.calls.filter((c) => c === "queue").length, asked, "no new attempt while paused");
+  assert.equal(h.submissions.length, 0);
+});
+
+test("switched off, it says so; an app without this call is no problem", async () => {
+  const h = await fixture({ automatic: false });
+  h.tick();
+  await h.until(() => h.reports.length > 0);
+  assert.deepEqual(h.reports.at(-1), { automatic: false });
+  assert.equal(h.calls.includes("queue"), false);
+});
+
+test("Resume in the popup clears the pause and asks again, no settings form needed", async () => {
+  const h = await fixture({ signedOut: true });
+  h.tick();
+  await h.until(() => Boolean(h.session.state?.automaticPaused));
+  h.signIn();
+  assert.equal((await h.send({ type: "resume" })).ok, true);
+  await h.until(() => h.session.state?.active?.phase === "asked");
+  assert.equal(h.submissions.length, 1);
+});
+
+test("still signed out after being taken back: it pauses and says so, and asks nothing", async () => {
+  const h = await fixture();
+  await answeredOnce(h);
+  h.drift(true);
+  h.expire(); // skip the 30-second wait for the page to come back
+  h.tick();
+  await h.until(() => Boolean(h.session.state?.automaticPaused));
+  assert.match(h.session.state!.automaticPaused!, /sign-in/);
+  assert.equal(h.submissions.length, 1);
+  assert.equal(h.queue[0]!.status, "queued");
 });

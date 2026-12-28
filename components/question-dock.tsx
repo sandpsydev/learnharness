@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { PathInput } from "@/components/path-input";
+import { saveDraft } from "@/components/draft-storage";
+import { useSavedDraft } from "@/components/saved-draft";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { cn } from "@/lib/utils";
 import {
@@ -338,6 +340,19 @@ function QuestionDockForm({
 	 * in time — submit reads these, kept current at every write site. */
 	const thinkingTextRef = useRef(initialDraft?.thinking ?? "");
 	const answerTextRef = useRef(initialDraft?.text ?? "");
+	// What the learner has typed so far survives a reload; submitting clears it
+	// (a failed submit is restored from initialDraft, which saves it again).
+	const typingAnswer = qd.mode === "text";
+	const savedKey = `question:${toolCallId}`;
+	useSavedDraft(() => savedKey, typingAnswer ? text : thinking, (v) => {
+		if (typingAnswer) {
+			answerTextRef.current = v;
+			setText(v);
+		} else {
+			thinkingTextRef.current = v;
+			setThinking(v);
+		}
+	});
 	// Confidence (owner, 2026-10-01): an index into CONFIDENCE_STOPS,
 	// resting at 50 — a real coin flip by definition, untouched or
 	// deliberate (the same number, the same meaning). The dock unmounts
@@ -415,6 +430,7 @@ function QuestionDockForm({
 			text: answerTextRef.current,
 			confidenceIndex: confIdx,
 		});
+		saveDraft(savedKey, "");
 		onSubmit(buildAnswer(qd, req, toolName));
 	};
 

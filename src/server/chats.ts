@@ -11,6 +11,7 @@ import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
+import { recapService } from "./recap.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -145,6 +146,7 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
 
 	// THE SYNC BLOCK — no awaits below (see the doc comment). Order:
 	// ledgers → jobs → the chat record.
+	recapService.stop(chatId); // a recap still being written would put a note back for a deleted lesson
 	const stats = deleteChatTraces(stores.graphStore, chatId, mode);
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
 	stores.verifyStore.deleteForChat(chatId);

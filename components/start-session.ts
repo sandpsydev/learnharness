@@ -26,11 +26,17 @@ export class SessionStarter {
 		if (this.created?.identity !== identity) {
 			if (this.created) clearOpeningPrompt(this.created.id);
 			this.created = undefined;
-			const res = await fetchLike("/api/chats", {
+			const create = (over: Partial<SessionCreation>) => fetchLike("/api/chats", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ ...body, openingText: undefined }),
+				body: JSON.stringify({ ...body, openingText: undefined, ...over }),
 			});
+			let res = await create({});
+			// The folder was deleted since this page opened: start unfiled.
+			if (res.status === 404 && body.folder) {
+				const refusal = await res.json().catch(() => null) as { code?: unknown } | null;
+				if (refusal?.code === "folder_not_found") res = await create({ folder: undefined });
+			}
 			if (!res.ok) throw new Error(OPENING_PROMPT_FAILURE);
 			const result = await res.json() as { id?: unknown };
 			if (typeof result.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(result.id)) throw new Error(OPENING_PROMPT_FAILURE);

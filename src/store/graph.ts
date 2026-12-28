@@ -36,6 +36,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
+import { appendLines, keepDamagedCopy, writeFileAtomic } from "./safe-file.ts";
 import type {
 	GraphChain,
 	GraphNode,
@@ -53,7 +54,7 @@ import type { GraphStore } from "../core/ports.ts";
 function appendLine<T>(file: string, record: T): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	ensureGraphFormat(); // the lazy format stamp (graph-format.ts)
-	fs.appendFileSync(file, `${JSON.stringify(record)}\n`, "utf-8");
+	appendLines(file, `${JSON.stringify(record)}\n`);
 }
 
 function readRawLines(file: string): unknown[] {
@@ -306,7 +307,8 @@ function readSourceMap(): Record<string, NotesSource> {
 function writeSourceMap(map: Record<string, NotesSource>): void {
 	fs.mkdirSync(path.dirname(SOURCES_FILE), { recursive: true });
 	ensureGraphFormat(); // the lazy format stamp (graph-format.ts)
-	fs.writeFileSync(SOURCES_FILE, JSON.stringify(map, null, "\t"), "utf-8");
+	keepDamagedCopy(SOURCES_FILE);
+	writeFileAtomic(SOURCES_FILE, JSON.stringify(map, null, "\t"));
 }
 
 // ─── one-way purges at adapter load: dead ledgers are exactly the confusion

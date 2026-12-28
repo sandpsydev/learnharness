@@ -57,8 +57,10 @@ import { stores } from "./stores.ts";
 
 /** One drafting run is cut off after this long. */
 export const ANKI_RUN_LIMIT_MS = 8 * 60_000;
-/** A `generating` draft nobody is running and nobody touched this long is dead. */
+/** A `generating` draft no run here owns may belong to another process on the same data; untouched this long it is dead. */
 const STALE_MS = ANKI_RUN_LIMIT_MS + 2 * 60_000;
+/** Last touched before this process started, and not running here: left behind by a restart. */
+const leftBehind = (draft: AnkiDraft): boolean => Date.parse(draft.updatedAt) < Date.now() - process.uptime() * 1000;
 /** Most nodes one request may cover. */
 export const MAX_NODES = 200;
 
@@ -252,8 +254,11 @@ export function createAnkiService(deps: AnkiServiceDeps) {
 		return bad("origin.kind must be session, nodes or library.");
 	}
 
-	/** Start drafting cards for an origin. Idempotent while that origin is still being drafted. */
-	async function start(rawOrigin: unknown): Promise<StartOutcome> {
+	/**
+	 * Start drafting cards for an origin. Idempotent while that origin is still being drafted.
+	 * `replaces` names an earlier draft of the same origin: it is deleted only once the new cards are ready.
+	 */
+	async function start(rawOrigin: unknown, replaces?: unknown): Promise<StartOutcome> {
 		const origin = validateOrigin(rawOrigin);
 		if ("ok" in origin) return origin;
 		const originKey = originKeyOf(origin);
@@ -284,13 +289,14 @@ export function createAnkiService(deps: AnkiServiceDeps) {
 			createdAt: now,
 			updatedAt: now,
 		};
+		const old = typeof replaces === "string" ? drafts.get(replaces) : null;
 		drafts.save(draft);
-		void runDraft(draft.id, engine, material);
+		void runDraft(draft.id, engine, material, old?.originKey === originKey ? old.id : undefined);
 		return { ok: true, draft, reused: false };
 	}
 
 	/** The background drafting run. Never throws: failure lands on the draft. */
-	async function runDraft(id: string, engine: PiEngine, material: AnkiMaterial): Promise<void> {
+	async function runDraft(id: string, engine: PiEngine, material: AnkiMaterial, replaces?: string): Promise<void> {
 		const controller = new AbortController();
 		runs().set(id, controller);
 		const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(limit)]);
@@ -323,6 +329,7 @@ export function createAnkiService(deps: AnkiServiceDeps) {
 			const current = drafts.get(id);
 			if (!current) return;
 			touch(current, { status: "ready", activity: "ready for review", cards: dedupeByFront(cards), usage });
+			if (replaces && cards.length > 0 && !pushes().has(replaces)) drafts.delete(replaces);
 		} catch (err) {
 			const current = drafts.get(id);
 			if (!current) return;
@@ -346,7 +353,7 @@ export function createAnkiService(deps: AnkiServiceDeps) {
 	function get(id: string): AnkiDraft | null {
 		const draft = drafts.get(id);
 		if (!draft) return null;
-		if (draft.status === "generating" && !runs().has(id) && Date.now() - Date.parse(draft.updatedAt) > STALE_MS) {
+		if (draft.status === "generating" && !runs().has(id) && (leftBehind(draft) || Date.now() - Date.parse(draft.updatedAt) > STALE_MS)) {
 			return touch(draft, { status: "error", activity: "failed", error: "Interrupted (the app restarted while drafting)." });
 		}
 		return draft;
@@ -392,7 +399,13 @@ export function createAnkiService(deps: AnkiServiceDeps) {
 	/** Stop a run in flight; the draft ends as an error "Stopped." */
 	function stop(id: string): boolean {
 		const controller = runs().get(id);
-		if (!controller) return false;
+		if (!controller) {
+			// Nothing runs here, but the draft says it is drafting: Stop must still end it.
+			const draft = drafts.get(id);
+			if (draft?.status !== "generating") return false;
+			touch(draft, { status: "error", activity: "failed", error: "Stopped." });
+			return true;
+		}
 		controller.abort();
 		return true;
 	}
@@ -401,7 +414,8 @@ export function createAnkiService(deps: AnkiServiceDeps) {
 	async function push(id: string, body: unknown): Promise<PushOutcomeResult> {
 		const draft = get(id);
 		if (!draft) return fail(404, "not_found", "No such draft.");
-		if (draft.status !== "ready") return fail(409, "not_ready", "The cards are not ready to send yet.");
+		// A run that failed part of the way keeps the cards it had drafted; those can be sent.
+		if (draft.status === "generating" || (draft.status === "error" && draft.cards.length === 0)) return fail(409, "not_ready", "The cards are not ready to send yet.");
 		if (pushes().has(id)) return fail(409, "pushing", "These cards are already being sent.");
 		const rawDeck = typeof body === "object" && body !== null ? (body as { deck?: unknown }).deck : undefined;
 		if (rawDeck !== undefined && rawDeck !== null && typeof rawDeck !== "string") {

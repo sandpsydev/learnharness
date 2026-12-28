@@ -21,6 +21,15 @@
  *  learner sent the answer back). dismissed = the learner skipped it. */
 export type VerifyStatus = "queued" | "asked" | "answered" | "dismissed";
 
+/** Questions are waiting and nothing is asking them. `silent` = the browser
+ *  extension has not checked in; `paused` carries the extension's own reason. */
+export interface ExpertAiStopped {
+	why: "silent" | "off" | "paused";
+	waiting: number;
+	reason?: string;
+	lastAnswerAt?: string;
+}
+
 /** A source returned by the learner. Inspected UpToDate topic cards carry
  * title + section but no link; legacy URL references remain valid. */
 export interface VerifyReference {

@@ -566,8 +566,8 @@ export function buildGraphNotes(graph: GraphForVault, reserved: Iterable<string>
 
 /** The vault as the reconciler sees it: confined to the app folder, paths relative to it. */
 export interface VaultPort {
-	/** Every Markdown file under the app folder. */
-	scan(): Array<{ path: string; text: string }>;
+	/** Every Markdown file under the app folder. One that cannot be read right now has no `text`. */
+	scan(): Array<{ path: string; text?: string }>;
 	writeText(path: string, text: string): void;
 	remove(path: string): void;
 	exists(path: string): boolean;
@@ -587,6 +587,8 @@ export interface SyncReport {
 	skipped: number;
 	assets: number;
 	notes: number;
+	/** Files (and folders) that exist but could not be read. */
+	unreadable?: string[];
 }
 
 export interface ScannedNote {
@@ -594,6 +596,8 @@ export interface ScannedNote {
 	text: string;
 	header: ManagedHeader | null;
 	stem: string;
+	/** It exists but could not be read: nothing is known about its text. */
+	unreadable?: boolean;
 }
 
 const stemOfPath = (p: string): string => (p.split("/").pop() ?? p).replace(/\.md$/i, "");
@@ -601,39 +605,55 @@ const stemOfPath = (p: string): string => (p.split("/").pop() ?? p).replace(/\.m
 export function scanVault(vault: VaultPort): ScannedNote[] {
 	return vault
 		.scan()
-		.map((f) => ({ path: f.path, text: f.text, header: readManagedHeader(f.text), stem: stemOfPath(f.path) }))
+		.map((f) => ({ path: f.path, text: f.text ?? "", header: f.text === undefined ? null : readManagedHeader(f.text), stem: stemOfPath(f.path), ...(f.text === undefined ? { unreadable: true } : {}) }))
 		.sort((a, b) => a.path.localeCompare(b.path));
 }
 
 /** Stems of notes in the folder the app did NOT write — names the plan must not reuse. */
 export function foreignStems(scan: readonly ScannedNote[]): string[] {
-	return scan.filter((s) => s.header === null).map((s) => s.stem);
+	return scan.filter((s) => s.header === null && !s.unreadable).map((s) => s.stem);
 }
 
+/** The same file, however the disk spells it: upper or lower case, and é as one character or as e plus an accent. */
+const samePath = (p: string): string => p.normalize("NFC").toLowerCase();
+
 /** Bring the vault in line with `desired`. Pure orchestration over the port. */
-export function reconcileVault(vault: VaultPort, scan: readonly ScannedNote[], desired: DesiredVault, now: Date = new Date()): SyncReport {
+export function reconcileVault(vault: VaultPort, scanned: readonly ScannedNote[], desired: DesiredVault, now: Date = new Date()): SyncReport {
 	const report: SyncReport = { written: 0, unchanged: 0, moved: 0, removed: 0, salvaged: 0, skipped: 0, assets: 0, notes: desired.notes.length };
-	const desiredPaths = new Set(desired.notes.map((n) => n.path.toLowerCase()));
+	const scan = scanned.filter((s) => !s.unreadable);
+	const unreadable = scanned.filter((s) => s.unreadable).map((s) => s.path);
+	if (unreadable.length > 0) report.unreadable = unreadable;
+	const desiredPaths = new Set(desired.notes.map((n) => samePath(n.path)));
 	const wanted = new Map(desired.notes.map((n) => [noteKey(n.kind, n.id), n]));
 
-	// Managed files by key; a duplicate key (a copied note) leaves the extra copies alone.
+	// Managed files by key; a duplicate key (a copied note) leaves the extra copies alone. The real note is the
+	// one at the path we want, else the shorter name (Obsidian's "Make a copy" adds a number at the end).
 	const owned = new Map<string, ScannedNote>();
 	for (const file of scan) {
 		if (!file.header) continue;
 		const key = noteKey(file.header.kind, file.header.id);
-		if (!owned.has(key)) owned.set(key, file);
+		const current = owned.get(key);
+		const wantedNote = wanted.get(key);
+		const want = wantedNote && samePath(wantedNote.path);
+		if (!current || (samePath(current.path) !== want && (samePath(file.path) === want || file.path.length < current.path.length))) owned.set(key, file);
 	}
 	// Paths held by a file the app does not own; a desired note can never land there.
-	const foreignPaths = new Set(scan.filter((s) => s.header === null).map((s) => s.path.toLowerCase()));
-	const dupPaths = new Set(scan.filter((s) => s.header && owned.get(noteKey(s.header.kind, s.header.id)) !== s).map((s) => s.path.toLowerCase()));
+	const foreignPaths = new Set(scan.filter((s) => s.header === null).map((s) => samePath(s.path)));
+	const dupPaths = new Set(scan.filter((s) => s.header && owned.get(noteKey(s.header.kind, s.header.id)) !== s).map((s) => samePath(s.path)));
 
 	const oldPathsToRemove: string[] = [];
 	for (const note of desired.notes) {
-		if (foreignPaths.has(note.path.toLowerCase()) || dupPaths.has(note.path.toLowerCase())) {
+		if (foreignPaths.has(samePath(note.path)) || dupPaths.has(samePath(note.path))) {
 			report.skipped++;
 			continue;
 		}
 		const existing = owned.get(noteKey(note.kind, note.id));
+		// This note may be one of the files that could not be read, under this name or an
+		// older one, and hold My notes. Write nothing for it until they can be read again.
+		if (unreadable.length > 0 && (!existing || unreadable.some((p) => samePath(p) === samePath(note.path)))) {
+			report.skipped++;
+			continue;
+		}
 		let mine: string | null = null;
 		if (existing) {
 			const split = splitMyNotes(existing.text);
@@ -645,7 +665,7 @@ export function reconcileVault(vault: VaultPort, scan: readonly ScannedNote[], d
 			mine = split.mine;
 		}
 		const text = joinMyNotes(note.content, mine);
-		if (existing && existing.path === note.path) {
+		if (existing && existing.path.normalize("NFC") === note.path.normalize("NFC")) {
 			if (existing.text === text) {
 				report.unchanged++;
 			} else {
@@ -662,7 +682,7 @@ export function reconcileVault(vault: VaultPort, scan: readonly ScannedNote[], d
 		}
 	}
 	for (const old of oldPathsToRemove) {
-		if (!desiredPaths.has(old.toLowerCase())) vault.remove(old);
+		if (!desiredPaths.has(samePath(old))) vault.remove(old);
 	}
 
 	// Notes the app wrote whose subject is gone. Illness scripts and session recaps
@@ -672,8 +692,9 @@ export function reconcileVault(vault: VaultPort, scan: readonly ScannedNote[], d
 	for (const [key, file] of owned) {
 		if (wanted.has(key)) continue;
 		if (file.header?.kind === "script" || file.header?.kind === "recap") continue;
-		if (desiredPaths.has(file.path.toLowerCase())) continue; // the path is taken by another note now
+		if (desiredPaths.has(samePath(file.path))) continue; // the path is taken by another note now
 		const split = splitMyNotes(file.text);
+		let salvage: string | null = null;
 		if (split.mine !== null && hasUserNotes(split.mine)) {
 			// The learner wrote here. Keep their text as an ordinary note of theirs.
 			const stem = safeFileStem(`${file.stem} (removed)`, "Removed note");
@@ -681,9 +702,16 @@ export function reconcileVault(vault: VaultPort, scan: readonly ScannedNote[], d
 			for (let n = 2; vault.exists(path) && n < 1000; n++) path = `${SALVAGE_DIR}/${stem} ${n}.md`;
 			const stamp = now.toISOString().slice(0, 10);
 			vault.writeText(path, `This note was removed from your LearnHarness graph on ${stamp}. Your own notes from it are kept below.\n\n${split.mine.trimStart()}`);
+			salvage = path;
 			report.salvaged++;
 		}
-		vault.remove(file.path);
+		try {
+			vault.remove(file.path);
+		} catch (err) {
+			// Locked, so the note is still there with its My notes: a copy at every retry would pile up.
+			if (salvage) vault.remove(salvage);
+			throw err;
+		}
 		report.removed++;
 	}
 

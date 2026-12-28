@@ -806,6 +806,7 @@ export class SessionModel {
 						if (typeof refusal?.error === "string" && refusal.error.length > 0) message = refusal.error;
 					} catch { /* Non-envelope failures keep their original text. */ }
 				}
+				if (input.type === "answer" && message.includes("targets no pending question")) message = "This question was already answered or skipped, maybe on another device. Reload to see it.";
 				throw new Error(message);
 			}
 			accepted = true;
@@ -827,7 +828,10 @@ export class SessionModel {
 			return true;
 		} catch (err) {
 			const failedOpening = input.type === "text" && onAccepted !== undefined && !accepted;
-			if (failedOpening) {
+			if ((input.type === "text" || input.type === "thinking") && !accepted) {
+				// An unconfirmed typed message must not keep looking sent: the next
+				// successful send would replace the tail with the record and the
+				// text would vanish. The caller puts it back in the composer.
 				// The POST outlives stop(), including StrictMode's cleanup. Remove
 				// only its own failed optimistic bubble even if a newer request
 				// won; never touch canonical messages or another attempt's tail.
@@ -867,10 +871,12 @@ export class SessionModel {
 	 *  key) and the indicator's fold drops the line. A 409 means the turn
 	 *  settled mid-send (the race): fall back to the plain text send —
 	 *  the entry is dropped and send() pushes its own optimistic card.
+	 *  Resolves false when delivery was not confirmed: the caller gives the
+	 *  learner the text back.
 	 */
-	async steer(text: string): Promise<void> {
+	async steer(text: string): Promise<boolean> {
 		const t = text.trim();
-		if (!t) return;
+		if (!t) return true;
 		const id = `steer_${localId()}`;
 		this.steerQueueValue = [...this.steerQueueValue, { id, text: t }];
 		this.onChange?.();
@@ -880,11 +886,10 @@ export class SessionModel {
 		};
 		try {
 			const outcome = await this.postSteer(id, t);
-			if (outcome === "delivered") return; // parked or delivered — the stream lands the card
+			if (outcome === "delivered") return true; // parked or delivered — the stream lands the card
 			if (outcome === "settled") {
 				dropSteer();
-				await this.send({ type: "text", text: t }); // the settle race: plain send
-				return;
+				return await this.send({ type: "text", text: t }); // the settle race: plain send
 			}
 			dropSteer();
 			this.setError(outcome.error);
@@ -892,6 +897,7 @@ export class SessionModel {
 			dropSteer();
 			this.setError((err as Error).message);
 		}
+		return false;
 	}
 
 	/** The answer path (the dock): the answer IS the question call's tool
@@ -908,7 +914,7 @@ export class SessionModel {
 	 * durable record wins: the error surfaces, the record-changed sync
 	 * (or any later refetch) replaces the optimistic append with truth. */
 	async dismissQuestion(toolCallId: string, answer: QuestionAnswerData, questionKey?: string): Promise<void> {
-		if (!this.readyRef) return;
+		if (!this.readyRef && this.statusValue !== "error") return; // a failed send leaves the question skippable
 		const subject = pendingQuestionOf([...this.base, ...this.tail]);
 		if (questionKey !== undefined && (subject?.key !== questionKey || subject.toolCallId !== toolCallId)) return;
 		const tool = pendingCallTool([...this.base, ...this.tail], toolCallId) ?? "quiz";
@@ -922,6 +928,10 @@ export class SessionModel {
 				body: JSON.stringify({ input: { type: "dismiss", toolCallId, answer } }),
 			});
 			if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
+			if (this.statusValue === "error") {
+				this.setError(null);
+				this.setStatus("ready");
+			}
 		} catch (err) {
 			this.setError((err as Error).message);
 		}
@@ -931,8 +941,8 @@ export class SessionModel {
 	 *  ask-style dismissal — the UI-only marker lands optimistically, then
 	 *  the SILENT route persists it (no turn, no wake). The composer
 	 *  returns; the conclude synthesis rides the user's next input. */
-	async dismissProblem(problemCallId: string): Promise<void> {
-		if (!this.readyRef) return;
+	async dismissProblem(problemCallId: string): Promise<boolean> {
+		if (!this.readyRef && this.statusValue !== "error") return false; // a failed send leaves the question skippable
 		this.mutate(() => {
 			this.tail = [...this.tail, { ...newProblemDismissedMarker(problemCallId), id: localId() }];
 		});
@@ -943,8 +953,14 @@ export class SessionModel {
 				body: JSON.stringify({ input: { type: "dismiss-problem", problemCallId } }),
 			});
 			if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
+			if (this.statusValue === "error") {
+				this.setError(null);
+				this.setStatus("ready");
+			}
+			return true;
 		} catch (err) {
 			this.setError((err as Error).message);
+			return false;
 		}
 	}
 

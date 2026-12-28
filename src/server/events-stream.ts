@@ -61,6 +61,10 @@ export function eventsResponse(): Response {
 				const { type, ...payload } = event;
 				frame(`event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`);
 			});
+			// Say hello at once: headers only leave with the first bytes, and the
+			// browser reports "open" (every consumer's resync) when they arrive.
+			// Without this a reconnect caught up only at the next event or ping.
+			frame(": hello\n\n");
 			heartbeat = setInterval(() => frame(": ping\n\n"), 25_000);
 
 			teardown = stop;

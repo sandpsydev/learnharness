@@ -228,6 +228,15 @@ describe("the Expert AI queue on the phone is view only", () => {
 		assert.match(documentFor(<QueueView queue={queue} />).querySelector('[data-testid="queue-note"]')!.textContent!, /Asking happens on the Mac/);
 	});
 
+	it("says why questions are not going out, still with nothing to press", () => {
+		const document = documentFor(<QueueView queue={queue} stopped={{ why: "paused", waiting: 23, reason: "Sign in to Expert AI yourself.", lastAnswerAt: "2026-11-29T17:14:00.000Z" }} />);
+		const notice = document.querySelector('[data-testid="expert-ai-stopped"]')!.textContent!;
+		assert.match(notice, /23 questions waiting/);
+		assert.match(notice, /Sign in to Expert AI yourself/);
+		assert.equal(document.querySelectorAll("button").length, 0);
+		assert.equal(documentFor(<QueueView queue={queue} />).querySelector('[data-testid="expert-ai-stopped"]'), null);
+	});
+
 	it("says so when nothing is waiting", () => {
 		assert.ok(documentFor(<QueueView queue={[]} />).querySelector('[data-testid="queue-empty"]'));
 	});

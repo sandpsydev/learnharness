@@ -775,9 +775,10 @@ describe("provider-error banner (live and saved)", () => {
 		m.fetch = async () => new Response("request refused", { status: 500 });
 		await m.send({ type: "text", text: "retry" });
 		assert.equal(m.getState().error?.message, "request refused");
-		assert.equal(model({ initialMessages: m.getState().nativeMessages }).getState().error, null, "request errors are not fabricated as saved messages");
+		// The refused text left the chat, so the saved failed reply is the latest message again (as after a reload).
+		assert.equal(model({ initialMessages: m.getState().nativeMessages }).getState().error?.message, "Google 500: fixture failure", "request errors are not fabricated as saved messages");
 		m.clearError();
-		assert.equal(m.getState().error, null);
+		assert.equal(m.getState().error?.message, "Google 500: fixture failure");
 	});
 });
 

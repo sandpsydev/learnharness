@@ -103,12 +103,10 @@ export function serverEnv(baseEnv, { port, dataDir, authFile }) {
 }
 
 /**
- * Remove the copies of the repo's own data/ folder and dev secrets (a `npm run dev`
- * sign-in saves chatgpt-credentials.json at the repo root) that the build's file
- * trace sweeps into .next/standalone. The instrumentation trace takes the whole
- * repo root and next.config's outputFileTracingExcludes never applies to it, so
- * without this a single dev sign-in made every later `npm run pocket` build stop
- * at build-server.mjs's secrets guard. Only the copies under `standaloneDir` are
+ * Remove copies of the repo's own data/ folder and dev secrets from the build
+ * output. The allow list in standalone-files.mjs keeps the file trace from copying
+ * them, but Next itself still copies .env and .env.production afterwards, and
+ * build-server.mjs refuses those. Only the copies under `standaloneDir` are
  * touched — never the repo's real data/ or sign-in files. Pocket mode reads its
  * keys from the desktop app's folder (LH_AUTH_FILE), never from the bundle.
  */
@@ -362,8 +360,8 @@ export function realDeps() {
 		},
 		buildServer: async () => {
 			await runInherit(process.execPath, [path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "build"]);
-			// The build can drop copies of the repo's own data/ folder and dev sign-ins
-			// into the output; build-server.mjs refuses to continue while they're there.
+			// Next copies .env files into the output; build-server.mjs refuses to
+			// continue while they're there.
 			dropRepoCopies(path.join(ROOT, ".next", "standalone"));
 			await runInherit(process.execPath, [path.join(ROOT, "scripts", "build-server.mjs")]);
 		},

@@ -12,6 +12,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { listenLocallyByDefault, missingFiles, unexpectedFiles } from "./standalone-files.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const STANDALONE = path.join(ROOT, ".next", "standalone");
@@ -77,6 +78,14 @@ for (const extra of ["dist", path.join("node_modules", "electron")]) {
 	}
 }
 
+// 2d) Whatever else the project folder holds stays out too (allow list in
+// standalone-files.mjs): notes, logs, imports, files nobody thought to name.
+const unexpected = unexpectedFiles(STANDALONE);
+if (unexpected.length > 0) {
+	console.error(`[build-server] REFUSING: standalone contains project files that don't belong in it: ${unexpected.slice(0, 20).join(", ")}`);
+	process.exit(1);
+}
+
 // 3) Sanity: the runtime-read prompt assets must be present (the teacher
 //    agent reads them from disk at request time).
 for (const asset of [
@@ -88,5 +97,12 @@ for (const asset of [
 		process.exit(1);
 	}
 }
+
+const missing = missingFiles(ROOT, STANDALONE);
+if (missing.length > 0) {
+	console.error(`[build-server] missing from the trace: ${missing.join(", ")}`);
+	process.exit(1);
+}
+listenLocallyByDefault(STANDALONE);
 
 console.log("[build-server] server payload ready:", STANDALONE);

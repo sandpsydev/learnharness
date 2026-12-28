@@ -146,6 +146,8 @@ Goal: a learning session must look and feel structurally different from a ChatGP
 
 ### Interactive demos — teacher-authored artifacts (DECIDED direction)
 
+**Removed from this fork in December 2026.** The rest of this section is the original design, kept as history. Old sessions show a plain note in place of a demo.
+
 The most general and capable demo runtime is the one we already ship: **the web platform itself.**
 
 - **One format: a self-contained single-file HTML/JS document**, produced by a `demo` tool (client-side, like quiz/ask) and rendered inline in the transcript in a **sandboxed iframe** (`sandbox="allow-scripts"`, no same-origin → no access to app storage/cookies/DOM). Vanilla JS + Canvas 2D + SVG covers the overwhelming majority of teaching demos (function plots, simulations, animations, parameter sweeps); CDN imports allowed for heavier lifting (generality wins — it's the learner's own machine and the teacher wrote the code).

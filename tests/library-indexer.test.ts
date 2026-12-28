@@ -33,7 +33,6 @@ function fakeHeadless(failRender = false): HeadlessApi & { rendered: number[][] 
 		rendered,
 		available: () => true,
 		unavailableReason: () => null,
-		runDemo: async () => { throw new Error("unused"); },
 		renderSvg: async () => { throw new Error("unused"); },
 		renderPdfPages: async (_p, pages) => {
 			rendered.push([...pages]);

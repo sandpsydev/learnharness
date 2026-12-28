@@ -79,7 +79,7 @@ function get(url) {
 }
 
 async function main() {
-	// HTTP boot alone never imports the dynamically loaded demo engine.
+	// HTTP boot alone never imports the dynamically loaded browser helper.
 	// Fail before packaging if its standalone dependency graph is incomplete.
 	verifyDemoRuntime(STANDALONE, RUNTIME);
 	// /api/models only reads catalogs; initialize the real lazy SDK offline too.

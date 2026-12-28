@@ -63,7 +63,7 @@ for (const secret of ["auth.json", ...subscriptionSecrets, ".env", ".env.local"]
 
 // 2c) Payload curation (2026-10-11): the trace sweep can copy repo-root
 // dist/ (previous installers, recursively) and the development Electron
-// runtime (the demo helper's dev-only require). Neither belongs in the
+// runtime (the browser helper's dev-only require). Neither belongs in the
 // server: packaged helpers use process.execPath, the app's own binary.
 // Remove ONLY these standalone-root paths AFTER tracing — excluding a
 // generic dist/** earlier broke pi-ai / pi-agent-core's runtime dist/.

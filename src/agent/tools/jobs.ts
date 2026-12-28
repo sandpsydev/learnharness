@@ -1,7 +1,7 @@
 import { Type, type Static } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
-import type { JobRecord } from "../../core/contracts.ts";
+import type { JobKind, JobRecord } from "../../core/contracts.ts";
 import type { JobStore } from "../../core/ports.ts";
 import { RESEARCH_LIMIT_NOTE, type EvidenceBudget } from "../evidence-budget.ts";
 
@@ -23,7 +23,7 @@ export interface JobToolContext {
 	/** Fire the background runner for a fresh job — fire-and-forget. The
 	 *  input rides along because the spawn happens MID-STREAM, before
 	 *  onFinish persists the tool part — a transcript scan would race it. */
-	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput | FigureInput) => void;
+	spawn: (job: JobRecord, input: ResearchInput | VisualInput | PdfInput | FigureInput) => void;
 	/** Search-provider availability, retained for existing composition seams.
 	 *  Research dispatch does not depend on it: web_fetch is keyless and
 	 *  web_search reports a missing provider as a recoverable tool result. */
@@ -42,15 +42,6 @@ export const researchInputSchema = Type.Object({
 			description: "Why you need this / what the lesson needs it for — focuses the brief. One or two sentences.",
 		}),
 	),
-});
-
-export const demoInputSchema = Type.Object({
-	title: Type.String({ description: "Short title for the demo card, e.g. 'Damped harmonic oscillator'." }),
-	brief: Type.String({
-		description:
-			"Precise brief for the builder: the concept, the parameters/controls and what each does, the interactions, and the visual style. " +
-			"The builder sees NOTHING else of the lesson — include everything it needs, including necessary formulas and constants.",
-	}),
 });
 
 export const visualInputSchema = Type.Object({
@@ -84,14 +75,14 @@ export const figureInputSchema = Type.Object({
 
 /**
  * The per-call dispatch: create the job (idempotent by toolCallId), fire the
- * runner, and return the ack. Shared by all three tools — only kind differs.
+ * runner, and return the ack. Shared by every job tool — only kind differs.
  */
 function dispatch(
 	ctx: JobToolContext,
-	kind: JobRecord["kind"],
+	kind: JobKind,
 	toolCallId: string,
 	ack: string,
-	input: ResearchInput | DemoInput | VisualInput | PdfInput | FigureInput,
+	input: ResearchInput | VisualInput | PdfInput | FigureInput,
 	refuse?: () => string | null,
 ): string {
 	const existing = ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId);
@@ -106,9 +97,6 @@ function dispatch(
 const RESEARCH_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The researched brief arrives as a new message when ready and the lesson resumes from it; cite its sources when you use them.";
-const DEMO_ACK =
-	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
-	"The tested demo arrives as a new message when ready and is rendered in the lesson; teach with it then.";
 const VISUAL_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then.";
@@ -124,12 +112,6 @@ const RESEARCH_DESCRIPTION =
 	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the research brief arrives later " +
 	"as a new message and the lesson resumes from it. Cite the brief's sources when you use them. " +
 	"NEVER use it for things you know cold, internal reasoning, or math.";
-const DEMO_DESCRIPTION =
-	"Dispatch a background sub-agent that BUILDS and headlessly TESTS an interactive teaching instrument — a single-file HTML " +
-	"demo (parameter sweep, simulation, animation, sampling) rendered live in the lesson. Use it when the concept is DYNAMIC: " +
-	"something to sweep, animate, or sample is better experienced than described. " +
-	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the tested demo arrives later " +
-	"as a new message. Write a precise brief: concept, controls, interactions, style.";
 const VISUAL_DESCRIPTION =
 	"Dispatch a background sub-agent that hand-authors ONE precise SVG figure, renders it, LOOKS at the render, and iterates " +
 	"until correct. Use it for exact spatial pictures auto-layout diagrams can't do: coordinate geometry, number lines, vectors, " +
@@ -170,13 +152,6 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 				),
 			),
 		},
-		demo: {
-			name: "demo",
-			label: "demo",
-			description: DEMO_DESCRIPTION,
-			parameters: demoInputSchema,
-			execute: serverExecute("demo", demoInputSchema, (input, { toolCallId }) => dispatch(ctx, "demo", toolCallId, DEMO_ACK, input)),
-		},
 		visual: {
 			name: "visual",
 			label: "visual",
@@ -204,7 +179,6 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 }
 
 export type ResearchInput = Static<typeof researchInputSchema>;
-export type DemoInput = Static<typeof demoInputSchema>;
 export type VisualInput = Static<typeof visualInputSchema>;
 export type PdfInput = Static<typeof pdfInputSchema>;
 export type FigureInput = Static<typeof figureInputSchema>;

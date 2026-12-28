@@ -83,7 +83,6 @@ function fakeHeadless(renders: Array<{ path: string; pages: number[]; dpi?: numb
 		({
 			available: () => true,
 			unavailableReason: () => null,
-			runDemo: async () => ({ consoleErrors: [], pageErrors: [], failedRequests: [], ok: true }),
 			renderSvg: async () => Buffer.from(PNG),
 			renderPdfPages: async (pdfPath: string, pages: number[], opts?: { dpi?: number }) => {
 				renders.push({ path: pdfPath, pages, dpi: opts?.dpi });

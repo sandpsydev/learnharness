@@ -86,7 +86,6 @@ function setup(opts: Options = {}) {
 	const headless = {
 		available: () => true,
 		unavailableReason: () => null,
-		runDemo: async () => ({ ok: true, consoleErrors: [], pageErrors: [], failedRequests: [] }),
 		renderSvg: async () => PNG,
 		renderPdfPages: async (p: string, pages: number[]) => (rendered.push({ path: p, pages }), pages.map((page) => ({ page, png: PNG }))),
 	} as HeadlessApi;

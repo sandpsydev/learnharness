@@ -1,5 +1,7 @@
 /**
- * Import the demo dependency graph from ONLY a standalone payload. With --browser,
+ * Checks the browser helper that draws figures the native renderer cannot
+ * parse. (Named after the interactive demos it first served; those are gone.)
+ * Import its dependency graph from ONLY a standalone payload. With --browser,
  * also drive the packaged app's own --browser-service (never system Chrome).
  * No server, model, keys, installed app UI, or production diagnostic route needed.
  *

@@ -1,11 +1,11 @@
 import type { ComponentType } from "react";
 import type { ArtifactPartProps } from "@/src/core";
-import { DemoCard } from "@/components/artifacts/demo-card";
 import { FigureCard } from "@/components/artifacts/figure-card";
 import { JobCard, PdfJobCard } from "@/components/artifacts/job-card";
 import { VisualCard } from "@/components/artifacts/visual-card";
 import { ProbeDoneCard } from "@/components/artifacts/probe-done-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
+import { RetiredDemoCallCard } from "@/components/artifacts/retired-demo-card";
 import { ProblemCard, ConcludeCard } from "@/components/practice-cards";
 
 /**
@@ -27,10 +27,11 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	// message-level boundary, drawn by PhaseDivider in chat.tsx (the old
 	// part-level plan_init divider retired with it).
 	// Artifacts (W6 fills in the components):
-	demo: DemoCard,
 	visual: VisualCard,
 	// Real figures (medical fork): lecture slides, Radiopaedia, open atlases — never drawn.
 	figure: FigureCard,
+	// Demos were removed; old sessions still hold the call.
+	demo: RetiredDemoCallCard,
 	// The probe conclusion: the assessment belongs to the learner as much as
 	// to the transcript (docs/probe-teach-split.md §2). Plain v1 card.
 	probe_done: ProbeDoneCard,

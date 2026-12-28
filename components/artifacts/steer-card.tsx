@@ -4,9 +4,9 @@ import { CheckIcon, CircleX } from "lucide-react";
 import type { PdfResult, ResearchResult, SubagentArtifactData } from "@/src/core";
 import type { LhViewMessage } from "@/src/core";
 import { isSubagentFailure } from "@/src/core";
-import { DemoOutputCard } from "@/components/artifacts/demo-card";
 import { FigureOutputCard } from "@/components/artifacts/figure-card";
 import { PdfBriefCard, ResearchBriefCard } from "@/components/artifacts/job-card";
+import { RetiredDemoCard } from "@/components/artifacts/retired-demo-card";
 import { VisualOutputCard } from "@/components/artifacts/visual-card";
 
 /**
@@ -25,7 +25,8 @@ import { VisualOutputCard } from "@/components/artifacts/visual-card";
  *     into the lesson anyway. Failures keep the failure card (the brief
  *     explains what went wrong).
  *   figure — a real picture with its credit and licence (or links), see figure-card.tsx.
- *   demo / visual — the artifact itself (sandboxed iframe / sanitized SVG).
+ *   demo — removed from the app; old sessions get a plain note (retired-demo-card.tsx).
+ *   visual — the artifact itself (sanitized SVG).
  *     The sub-agent's verification notes are model-facing glue and do NOT
  *     render; only a failure note does.
  */
@@ -60,7 +61,7 @@ export function SubagentSteerCard({ message, cardId }: { message: LhViewMessage;
 				<PdfCompleteBadge result={data.result as PdfResult} />
 			);
 		case "demo":
-			return <DemoOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} />;
+			return <RetiredDemoCard output={data.result} />;
 		case "figure":
 			return <FigureOutputCard output={data.result} cardId={cardId} />;
 		case "visual":

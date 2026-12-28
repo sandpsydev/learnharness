@@ -142,10 +142,10 @@ describe("research jobs per learner message", () => {
 		assert.equal(spawned.length, 2);
 	});
 
-	it("the other job tools (demo, visual, figure, pdf) are not counted", async () => {
+	it("the other job tools (visual, figure, pdf) are not counted", async () => {
 		const jobStore = fakeJobStore();
 		const tools = jobTools({ chatId: "c", jobStore, spawn: () => {}, evidence: evidenceBudgetFor([user("x"), ...spentResearch(2)]) });
-		const out = (await tools.demo!.execute!("d1", { title: "t", brief: "b" } as never)) as ToolResult;
+		const out = (await tools.visual!.execute!("d1", { brief: "b" } as never)) as ToolResult;
 		assert.match(String(out.details), /^Dispatched/);
 		assert.equal(((await research(tools, "r9")) as ToolResult).details, RESEARCH_LIMIT_NOTE);
 	});

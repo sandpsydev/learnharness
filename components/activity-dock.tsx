@@ -1,9 +1,9 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIcon, BotIcon, FileTextIcon, ImageIcon, PenToolIcon, PlayIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
+import { ActivityIcon, BotIcon, FileTextIcon, ImageIcon, PenToolIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { CallUsage, JobKind, JobRecord } from "@/src/core";
+import type { CallUsage, JobKind, JobRecord, RecordedJobKind } from "@/src/core";
 import { isModelsRefusal, isProviderKeyRefusal, subscriptionLabel, subscriptionLabels } from "@/src/core";
 import { formatTokens, planCostLabel } from "@/components/usage-format";
 import { useServerEvent, useServerResync } from "@/components/server-events";
@@ -13,7 +13,7 @@ import { isChatGPTRefusal, isSignInRemoved } from "@/src/core";
  * THE BACKGROUND-AGENTS SECTION (owner, sidebar round — the successor of
  * the retired bottom-right floating dock): the bottom strip of the LEFT
  * SIDEBAR, one blob per running BACKGROUND process — session sub-agents
- * (research/demo/visual) and global extraction runs. Teaching turns are
+ * (research/visual/pdf/figure) and global extraction runs. Teaching turns are
  * deliberately NOT here: the section exists to give background processes
  * the observability the learner can't otherwise see; an in-flight teaching
  * turn is fully visible where it happens (user decision, 2026-09).
@@ -172,7 +172,7 @@ export interface ActivityBlob {
 	id: string;
 	process: "job" | "extraction";
 	/** Sub-agent kind for jobs (extraction blobs have none). */
-	jobKind?: JobKind;
+	jobKind?: RecordedJobKind;
 	/** Extraction phase (extracting/auditing/merging/embedding); jobs carry none. */
 	phase?: string;
 	title: string;
@@ -285,7 +285,6 @@ function useNow(active: boolean): number {
 
 const KIND_ICON: Record<JobKind, typeof SearchIcon> = {
 	research: SearchIcon,
-	demo: PlayIcon,
 	visual: PenToolIcon,
 	pdf: FileTextIcon, // sources v0 — type-forced entry (JobKind grew "pdf")
 	figure: ImageIcon,
@@ -395,21 +394,19 @@ function ActivityBlobRow({
 	abortState: AbortState | undefined;
 	onAbort: () => void;
 }) {
-	const Icon = blob.process === "extraction" ? WaypointsIcon : (blob.jobKind && KIND_ICON[blob.jobKind]) || BotIcon;
+	const Icon = blob.process === "extraction" ? WaypointsIcon : (blob.jobKind && blob.jobKind !== "demo" && KIND_ICON[blob.jobKind]) || BotIcon;
 	const label =
 		blob.process === "extraction"
 			? `Extraction — ${blob.phase ?? "running"}`
 			: blob.jobKind === "research"
 				? "Researcher"
-				: blob.jobKind === "demo"
-					? "Demo builder"
-					: blob.jobKind === "visual"
-						? "Figure maker"
-						: blob.jobKind === "pdf"
-							? "PDF reader"
-							: blob.jobKind === "figure"
-								? "Figure finder"
-								: "Sub-agent";
+				: blob.jobKind === "visual"
+					? "Figure maker"
+					: blob.jobKind === "pdf"
+						? "PDF reader"
+						: blob.jobKind === "figure"
+							? "Figure finder"
+							: "Sub-agent";
 	return (
 		<div
 			data-testid={`activity-blob-${blob.process}`}

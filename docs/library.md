@@ -45,6 +45,17 @@ The parser matches `slidescribe/assemble.py`: frontmatter (`title`, `course`, `s
 
 `BAAI/bge-small-en-v1.5`, int8 ONNX export (`Xenova/bge-small-en-v1.5` at a pinned revision), MIT license, 384 dimensions, ~34 MB weights + 0.7 MB tokenizer. Runtime: `onnxruntime-node` (native) with `@huggingface/tokenizers` (pure JS), CLS pooling, L2-normalised; queries get bge's instruction prefix. The files are downloaded once from the pinned revision, checked against SHA-256 hashes in `EMBEDDING_MODEL`, and cached in `data/models/`; after that nothing touches the network. Tests never download weights: they use a fake embedder, and a live test runs only when `LH_LIVE_EMBED_DIR` points at a downloaded model.
 
+## Cited pages show their picture (owner request 2026-12-31)
+
+When the teacher's text cites a page of a library book as plain text (`Nelson 22nd p.1982`, `*Schwartz* 2019, p.597`, `Acute abdomen, slide 7`), the picture of that page is printed under the text. Before this, a text citation showed nothing: the chat only linked a mention to a figure card that already existed, and the teacher's `figure` tool searches by concept and cannot be asked for a page. Code only: no prompt change.
+
+- **The page number is the PDF page.** It is the number the library's search labels, the reader and the citations all use, so `p.1982` is the 1982nd page of the book's PDF. There is no printed-number layer (the PDFs carry no page labels and the page text has no printed numbers).
+- **Which book.** The words just before the page number, back to the start of the clause, are matched to the library's titles (plural and possessive "s" ignored, generic words like "textbook" never count). A stated edition ("22nd") breaks a tie between two editions of one book; if still tied the line says more than one book matches. A lecture is named by two words of its title.
+- **What is shown.** One picture per distinct page, in order of first mention, at most six per message ("N more cited pages are not shown here" after that). A range up to three pages shows each page, a longer one its first. A page that a figure card of the chat already shows is left to the figure link.
+- **What cannot be shown** is one plain line: `Couldn't show Glimmerton 2019 p.4: that book isn't in your library.`, or the page is past the end of the book. A picture that fails to draw becomes a plain line too. With an empty library nothing is reported.
+- **Where it lives.** Rules: `src/core/page-cites.ts`. Pictures: `src/server/library-pages.ts` and `GET /api/library/pages/<bookId>/<page>` (drawn once from the library's own PDF at 110 dpi and kept in `data/library/<bookId>/pages/`, deleted with the book); the light book list: `GET /api/library/pages`. Chat seam: `components/cited-pages.tsx`, placed after each teacher text part and held back while that text is still streaming.
+- **Old lessons** pick this up with no change to their records: the pictures are worked out when the lesson is shown.
+
 ## Seams for later work
 
 - **Anki generator**: wired. Settings → Library → *Make Anki cards…* on a ready book takes an outline section or a page range (at most 60 pages) and opens the Anki review panel. `libraryMaterial(reader, origin)` in `src/server/anki.ts` reads the pages through `reader.read` under their citation headers, and the card maker is given `libraryTools({ reader })`.

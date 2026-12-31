@@ -29,6 +29,7 @@ export * from "./practice-options.ts";
 export * from "./miss-flow.ts";
 export * from "./figures.ts";
 export * from "./figure-refs.ts";
+export * from "./page-cites.ts";
 // The event bus (push architecture, 2026-10-02): vocabulary + emit/subscribe
 // for every layer; the browser shell consumes the types + the runtime names
 // through this barrel (shell law: pure core via @/src/core only).

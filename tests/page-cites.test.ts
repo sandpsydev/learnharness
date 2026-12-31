@@ -1,10 +1,11 @@
 /**
- * Cited pages (medical fork): the pure rules that find "Nelson 22nd p.1982" in the teacher's
- * text, name the library book it means and say what to show. Invented books only.
+ * Library mentions (medical fork): the pure rules that find "Nelson 22nd p.1982", "Nelson Fig. 379.1
+ * (p.2970)", "See Nelson Fig. 210.4" in the teacher's text and name the library book each means.
+ * Invented books only.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { cardRefOf, findPageMarkers, MAX_PAGE_PICTURES, resolveCitedPages, type CiteBook } from "../src/core/index.ts";
+import { claimAround, findLibraryMentions, findPageMarkers, mentionHref, type CiteBook } from "../src/core/index.ts";
 
 const book = (id: string, title: string, pageCount: number, kind: CiteBook["kind"] = "pdf"): CiteBook => ({ id, title, kind, pageCount });
 const LIB: CiteBook[] = [
@@ -17,7 +18,10 @@ const LIB: CiteBook[] = [
 	book("bk_ggg", "Acute abdomen lecture", 40, "slidescribe"),
 ];
 
-const shown = (text: string, books = LIB) => resolveCitedPages(text, books).items.map((i) => (i.kind === "page" ? `${i.book.id}:${i.page}` : `${i.reason}:${i.page}`));
+/** "bookId:pages|labels" for each mention, in order. */
+const shown = (text: string, books = LIB) =>
+	findLibraryMentions(text, books).map((m) => `${m.book.id}:${m.pages.join(",")}|${m.labels.map((l) => `${l.kind[0]}${l.id}`).join(",")}`);
+const linked = (text: string) => findLibraryMentions(text, LIB).map((m) => text.slice(m.start, m.end));
 
 describe("page markers", () => {
 	it("finds p., pp., page and slide forms and their numbers", () => {
@@ -33,91 +37,111 @@ describe("page markers", () => {
 	});
 });
 
-describe("resolving a citation to a library book", () => {
+describe("a page mention names a library book", () => {
 	it("Zorbel 22nd p.1982 → the book titled in lower case, page 1982 (the page is the PDF page)", () => {
-		assert.deepEqual(shown("It can pass for a surgical abdomen (Zorbel 22nd p.1982)."), ["bk_aaa:1982"]);
+		assert.deepEqual(shown("It can pass for a surgical abdomen (Zorbel 22nd p.1982)."), ["bk_aaa:1982|"]);
 	});
 	it("takes the library's own label too, as the teacher copies it", () => {
-		assert.deepEqual(shown("see zorbel text book 22 full p.1985."), ["bk_aaa:1985"]);
+		assert.deepEqual(shown("see zorbel text book 22 full p.1985."), ["bk_aaa:1985|"]);
 	});
 	it("handles emphasis, years, possessives and plurals in the name", () => {
-		assert.deepEqual(shown("*Wexford* 2019, p.597 and Quillfeather's 21st p.2856."), ["bk_ccc:597", "bk_bbb:2856"]);
-		assert.deepEqual(shown("Quillfeathers p.10"), ["bk_bbb:10"]);
-		assert.deepEqual(shown("Mantle & Pryce p.412"), ["bk_ddd:412"]);
+		assert.deepEqual(shown("*Wexford* 2019, p.597 and Quillfeather's 21st p.2856."), ["bk_ccc:597|", "bk_bbb:2856|"]);
+		assert.deepEqual(shown("Quillfeathers p.10"), ["bk_bbb:10|"]);
+		assert.deepEqual(shown("Mantle & Pryce p.412"), ["bk_ddd:412|"]);
 	});
 	it("two cites in one bracket each name their own book", () => {
-		assert.deepEqual(shown("(Quillfeather 21st p.2856; Zorbel 22nd p.1982)."), ["bk_bbb:2856", "bk_aaa:1982"]);
+		assert.deepEqual(shown("(Quillfeather 21st p.2856; Zorbel 22nd p.1982)."), ["bk_bbb:2856|", "bk_aaa:1982|"]);
 	});
 	it("a second page after 'and' belongs to the book just named", () => {
-		assert.deepEqual(shown("Zorbel p.291 and p.293, then Wexford pp.5, 6"), ["bk_aaa:291", "bk_aaa:293", "bk_ccc:5", "bk_ccc:6"]);
+		assert.deepEqual(shown("Zorbel p.291 and p.293, then Wexford pp.5, 6"), ["bk_aaa:291,293|", "bk_ccc:5,6|"]);
 	});
-	it("a repeated page is shown once, in order of first mention", () => {
-		assert.deepEqual(shown("Zorbel p.2973. Again Zorbel p.1982 and Zorbel p.2973."), ["bk_aaa:2973", "bk_aaa:1982"]);
+	it("a page with no name belongs to the book the paragraph named last", () => {
+		assert.deepEqual(shown("Zorbel says growth runs in channels (p.291). It also says more (p.293)."), ["bk_aaa:291|", "bk_aaa:293|"]);
 	});
-	it("the edition tells two editions of one book apart; with no edition it is ambiguous", () => {
-		assert.deepEqual(shown("Tidewater 20th p.100"), ["bk_eee:100"]);
-		assert.deepEqual(shown("Tidewater 19th ed. p.100"), ["bk_fff:100"]);
-		assert.deepEqual(shown("Tidewater p.100"), ["ambiguous:100"]);
+	it("the edition tells two editions of one book apart; with no edition it is ambiguous and stays plain", () => {
+		assert.deepEqual(shown("Tidewater 20th p.100"), ["bk_eee:100|"]);
+		assert.deepEqual(shown("Tidewater 19th ed. p.100"), ["bk_fff:100|"]);
+		assert.deepEqual(shown("Tidewater p.100"), []);
 	});
 	it("a lecture is named by its title and cited by slide", () => {
-		assert.deepEqual(shown("Acute abdomen lecture, slide 7"), ["bk_ggg:7"]);
-		assert.equal((resolveCitedPages("(Acute abdomen lecture, slide 7)", LIB).items[0] as { label: string }).label, "Acute abdomen lecture, slide 7");
+		assert.deepEqual(shown("Acute abdomen lecture, slide 7"), ["bk_ggg:7|"]);
 	});
 	it("a name before the clause (an earlier book, an earlier sentence) is not mistaken for the book", () => {
-		assert.deepEqual(shown("Wexford says little. Zorbel p.12"), ["bk_aaa:12"]);
-		assert.deepEqual(shown("As Quillfeather and others note, see Zorbel p.12"), ["bk_aaa:12"]);
+		assert.deepEqual(shown("Wexford says little. Zorbel p.12"), ["bk_aaa:12|"]);
+		assert.deepEqual(shown("As Quillfeather and others note, see Zorbel p.12"), ["bk_aaa:12|"]);
+	});
+	it("a number with a dash between digits does not cut the name off", () => {
+		assert.deepEqual(shown("Wexford puts the rate at about 15–35% (p.1671)."), ["bk_ccc:1671|"]);
 	});
 });
 
-describe("what cannot be shown says so in one plain line", () => {
-	it("a book that is not in the library", () => {
-		const r = resolveCitedPages("Glimmerton 2019, p.4 is the source.", LIB);
-		assert.equal(r.items.length, 1);
-		const item = r.items[0] as { kind: string; reason: string; line: string };
-		assert.equal(item.kind, "missing");
-		assert.equal(item.reason, "no-book");
-		assert.equal(item.line, "Couldn't show Glimmerton 2019 p.4: that book isn't in your library.");
+describe("figures and tables named with a book", () => {
+	it("book, figure, then the page in brackets: one mention, one link, name included (the owner's screenshot)", () => {
+		const text = "Zorbel Fig. 379.1 (p.2970) shows the look";
+		assert.deepEqual(shown(text), ["bk_aaa:2970|f379.1"]);
+		assert.deepEqual(linked(text), ["Zorbel Fig. 379.1 (p.2970)"]);
 	});
-	it("a page past the end of a book that is in the library", () => {
-		const item = resolveCitedPages("Zorbel 22nd p.9999", LIB).items[0] as { kind: string; reason: string; line: string };
-		assert.equal(item.reason, "no-page");
-		assert.equal(item.line, "Couldn't show Zorbel 22nd p.9999: your library copy of “zorbel text book 22 full” has 5,905 pages.");
-		assert.equal(resolveCitedPages("Zorbel p.0", LIB).items[0]!.kind, "missing");
+	it("the whole bracket form with 'near': the figure may sit on a neighbouring page", () => {
+		const text = "(Zorbel Fig. 210.4, near p.1983)";
+		assert.deepEqual(shown(text), ["bk_aaa:1983|f210.4"]);
+		assert.deepEqual(linked(text), ["Zorbel Fig. 210.4, near p.1983"]);
 	});
-	it("an empty library reports nothing (the teacher is not told about a library then)", () => {
-		assert.deepEqual(resolveCitedPages("Zorbel 22nd p.1982", []), { items: [], more: 0 });
+	it("a figure with a book and no page links, to be looked up by its own number", () => {
+		const text = "See Zorbel Fig. 210.4.";
+		assert.deepEqual(shown(text), ["bk_aaa:|f210.4"]);
+		assert.deepEqual(linked(text), ["Zorbel Fig. 210.4"]);
 	});
-	it("words that merely sit before a number are not books", () => {
+	it("a table alone, several in one mention, and 17-21 style numbers", () => {
+		assert.deepEqual(shown("Zorbel Table 27.2 lists the causes"), ["bk_aaa:|t27.2"]);
+		assert.deepEqual(shown("Wexford Tables 27.2 and 27.3 (p.292)"), ["bk_ccc:292|t27.2,t27.3"]);
+		assert.deepEqual(shown("*Wexford* 2019, p.597, Fig. 17-21, panel C"), ["bk_ccc:597|f17.21"]);
+		assert.deepEqual(linked("*Wexford* 2019, p.597, Fig. 17-21, panel C"), ["Wexford* 2019, p.597, Fig. 17-21, panel C"]);
+	});
+	it("the bracket may open right at the mention: Zorbel (Fig. 3, p.4)", () => {
+		assert.deepEqual(shown("Zorbel (Fig. 3.1, p.4) shows it"), ["bk_aaa:4|f3.1"]);
+	});
+	it("book named earlier in the same sentence or bullet carries a bare figure or table", () => {
+		assert.deepEqual(shown("In Zorbel the curve is Fig. 4.1 and the criteria Table 4.2."), ["bk_aaa:|f4.1", "bk_aaa:|t4.2"]);
+		assert.deepEqual(shown("Zorbel p.12 is clear. Then Fig. 5 elsewhere."), ["bk_aaa:12|"]);
+	});
+	it("a figure or table with no book named, or in a book that is not in the library, stays plain text", () => {
 		assert.deepEqual(shown("See Table 2 p.4, Figure 3 p.5, in chapter 12 p.6, on p.7, patient A p.8"), []);
+		assert.deepEqual(shown("Glimmerton 2019, Fig. 4 and p.4 is the source."), []);
+		assert.deepEqual(shown("Figure 3 shows the curve."), []);
+	});
+	it("an empty library links nothing", () => {
+		assert.deepEqual(findLibraryMentions("Zorbel 22nd p.1982 and Fig. 3", []), []);
+	});
+	it("a page past the end of the book is not a mention", () => {
+		assert.deepEqual(shown("Zorbel 22nd p.9999"), []);
+		assert.deepEqual(shown("Zorbel p.0"), []);
 	});
 });
 
-describe("a long message", () => {
-	it(`shows at most ${MAX_PAGE_PICTURES} pictures and counts the rest`, () => {
-		const text = Array.from({ length: 9 }, (_, i) => `Zorbel p.${100 + i}`).join(". ");
-		const r = resolveCitedPages(text, LIB);
-		assert.equal(r.items.length, MAX_PAGE_PICTURES);
-		assert.equal(r.more, 3);
+describe("the sentence that makes the point", () => {
+	it("is the sentence holding the mention, markdown and the citation taken out", () => {
+		const text = "Growth runs in channels. Crossing lines early is common and often normal (Zorbel p.291). Later it matters.";
+		const m = findLibraryMentions(text, LIB)[0]!;
+		assert.equal(m.claim, "Crossing lines early is common and often normal.");
+	});
+	it("takes the sentence before too when the cited one is short", () => {
+		const text = "Short with a good BMI means hormonal and short with a falling BMI means nutritional. See Zorbel p.292.";
+		assert.match(findLibraryMentions(text, LIB)[0]!.claim, /^Short with a good BMI means hormonal/);
+	});
+	it("does not break on Fig. or p. inside the sentence", () => {
+		const claim = claimAround("The curve in Fig. 27.3 shows height by age (Zorbel p.292). Next.", 41, 58);
+		assert.match(claim, /^The curve in Fig\. 27\.3 shows height by age/);
 	});
 });
 
-describe("a page a figure card of the chat already shows", () => {
-	it("is left to the figure link (never shown twice)", () => {
-		const card = cardRefOf(
-			{
-				concept: "x",
-				outcome: "image",
-				caption: "c",
-				keyFeature: "",
-				notShown: "",
-				links: [],
-				brief: "b",
-				image: { file: `${"a".repeat(24)}.png`, mime: "image/png", tier: "slides", source: "Your library", title: "zorbel text book 22 full p.1985", credit: "c", licence: "l" },
-			} as never,
-			"m1",
-		);
-		assert.ok(card);
-		const pages = resolveCitedPages("Zorbel p.1985 and Zorbel p.1982", LIB, { cards: [card] }).items.map((i) => (i as { page: number }).page);
-		assert.deepEqual(pages, [1982]);
+describe("the link a mention opens", () => {
+	it("is a plain URL of the crop page naming the book, pages, figures and the sentence", () => {
+		const m = findLibraryMentions("Zorbel Fig. 210.4 (p.1983) shows the aneurysm wall.", LIB)[0]!;
+		const url = new URL(mentionHref(m), "http://x");
+		assert.equal(url.pathname, "/cite");
+		assert.equal(url.searchParams.get("b"), "bk_aaa");
+		assert.equal(url.searchParams.get("p"), "1983");
+		assert.equal(url.searchParams.get("f"), "figure:210.4");
+		assert.match(url.searchParams.get("q") ?? "", /shows the aneurysm wall/);
 	});
 });

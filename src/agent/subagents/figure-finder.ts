@@ -57,7 +57,12 @@ export interface FigureFinderEnv {
 	/** data/figures — the session cache root. */
 	cacheRoot: string;
 	/** The learner's library, when it has a searchable book. */
-	library?: { reader: LibraryReader; pdfPath: (bookId: string) => string };
+	library?: {
+		reader: LibraryReader;
+		pdfPath: (bookId: string) => string;
+		/** One box crop of a textbook page for a sentence (the same code as the lesson's page links), or null when none can be found with confidence. */
+		cropPage?: (bookId: string, page: number, claim: string) => Promise<Uint8Array | null>;
+	};
 	/** The live search engine (Tavily/Brave), or null. */
 	search?: () => SearchProvider | null;
 	headless: () => HeadlessApi;
@@ -315,7 +320,12 @@ function createFigureTools(
 		}
 		// A library page: show only the band holding the figure, when the finder gave one.
 		let shown: Viewed = viewed;
-		if (c.kind === "slide" && c.slide && args.crop) {
+		if (c.kind === "slide" && c.slide && c.sourceName !== LECTURE_SLIDES && env.library?.cropPage) {
+			// A page of a textbook: the box of the figure or table the finder vouched for, not the whole page.
+			const boxed = await figureBox(env, c.slide, `${input.concept}. ${args.shows} ${args.key_feature}`);
+			if (boxed) shown = boxed;
+		}
+		if (shown === viewed && c.kind === "slide" && c.slide && args.crop) {
 			const band = await figureBand(env, c.slide, viewed, args.crop);
 			if (band) shown = band;
 		}
@@ -547,6 +557,23 @@ async function figureBand(
 	const band = await cropVerticalBand(whole.bytes, top, bottom);
 	if (!band) return null;
 	const written = writeCachedFigure(env.cacheRoot, env.chatId, key, "image/png", band);
+	return { file: written.file, mime: written.mime };
+}
+
+/** The box crop of a textbook page for the sentence, cached beside the page picture. Null = keep the page (or its band). */
+async function figureBox(env: FigureFinderEnv, slide: { bookId: string; page: number }, claim: string): Promise<Viewed | null> {
+	if (!env.library?.cropPage) return null;
+	const key = figureKey("slide-box", slide.bookId, slide.page, SLIDE_DPI, claim.slice(0, 200));
+	const cached = findCachedFigure(env.cacheRoot, env.chatId, key);
+	if (cached) return { file: cached.file, mime: cached.mime };
+	let bytes: Uint8Array | null = null;
+	try {
+		bytes = await env.library.cropPage(slide.bookId, slide.page, claim);
+	} catch {
+		return null;
+	}
+	if (!bytes) return null;
+	const written = writeCachedFigure(env.cacheRoot, env.chatId, key, "image/png", bytes);
 	return { file: written.file, mime: written.mime };
 }
 

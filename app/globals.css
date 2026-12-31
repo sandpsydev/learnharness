@@ -633,6 +633,31 @@ body {
 	color: inherit;
 }
 
+/* A mention of a library book's page, figure or table (components/library-mentions.tsx): a real
+   blue link that opens the cropped figure or passage in a new tab. Light and dark carry their own
+   blue; the underline keeps it a link for colour-blind readers; the focus ring is for the keyboard. */
+.lh-library-ref {
+	color: #1d4ed8;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	text-decoration-thickness: 1px;
+	border-radius: 0.2rem;
+	overflow-wrap: anywhere;
+}
+.dark .lh-library-ref {
+	color: #7ab8ff;
+}
+.lh-library-ref:hover {
+	text-decoration-thickness: 2px;
+}
+.lh-library-ref:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
+}
+.lh-library-ref :where(em, strong) {
+	color: inherit;
+}
+
 /* Source-message arrival: a brief, static theme-colored spotlight. */
 .lh-source-passage {
 	scroll-margin-top: 1rem;

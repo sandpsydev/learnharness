@@ -43,6 +43,7 @@ import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { chartSize, useSessionMermaid } from "@/components/session-overlay";
 import { Hint } from "@/components/ui/hint";
 import { FigureRefLink } from "@/components/figure-refs";
+import { LibraryRefLink } from "@/components/library-mentions";
 
 // ─── The one affordance: the hover-reveal corner copy ────────────────────────
 
@@ -472,4 +473,6 @@ export const mdComponents = {
 	blockquote: MarkdownBlockquote,
 	// A figure mention that names a card of this chat (src/core/figure-refs.ts).
 	"lh-figref": FigureRefLink,
+	// A mention of a page, figure or table of a library book (src/core/mention-links.ts).
+	"lh-libref": LibraryRefLink,
 };

@@ -20,6 +20,7 @@ export { NotesImportError } from "../agent/subagents/extraction.ts";
 export * from "./commit-positions.ts";
 export * from "./jobs.ts";
 export * from "./library.ts";
+export * from "./library-pages.ts";
 export * from "./attachments.ts";
 export * from "./figures.ts";
 export * from "./stores.ts";

@@ -35,6 +35,7 @@ import {
 } from "streamdown";
 import { mdComponents } from "@/components/md-blocks";
 import { FIGURE_ALLOWED_TAGS, useFigureRefPlugins } from "@/components/figure-refs";
+import { LIBRARY_ALLOWED_TAGS, useLibraryMentionPlugins } from "@/components/library-mentions";
 import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
@@ -373,10 +374,15 @@ export const MessageResponse = memo(
         : children;
     // Figure links: a mention of a figure card shown in this chat becomes a
     // link (components/figure-refs.tsx). No cards → the plain plugin set.
-    const plugins = useFigureRefPlugins(streamdownPlugins);
+    const figurePlugins = useFigureRefPlugins(streamdownPlugins);
+    // Mentions of a library book's page, figure or table become links to the crop page.
+    const plugins = useLibraryMentionPlugins(figurePlugins, typeof content === "string" ? content : "");
 
     return (
       <Streamdown
+        // The library's books arrive after the first paint; a fresh renderer picks the mention-link plugin up
+        // (blocks already drawn are kept by content, so a plugin added later would not reach them).
+        key={plugins === figurePlugins ? "plain" : "library-links"}
         className={cn(
           // Source Sans 3 + emphasis-color tokens on every markdown surface
           // (labels stay JetBrains Mono). Unlayered plain CSS wins over text-sm.
@@ -385,7 +391,7 @@ export const MessageResponse = memo(
         )}
         components={mdComponents}
         plugins={plugins}
-        allowedTags={FIGURE_ALLOWED_TAGS}
+        allowedTags={{ ...FIGURE_ALLOWED_TAGS, ...LIBRARY_ALLOWED_TAGS }}
         remend={streamdownRemend}
         {...props}
       >

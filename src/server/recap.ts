@@ -50,6 +50,7 @@ import { recapStore } from "../store/recaps.ts";
 import { readSessionFigure } from "./figures.ts";
 import { PATHS } from "../../config.ts";
 import { library } from "./library.ts";
+import { cropPagePicture } from "./library-crops.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { searchProvider } from "./search.ts";
 import { obsidianSync } from "./obsidian.ts";
@@ -506,7 +507,7 @@ async function realFindFigure(input: FigureToolInput, engine: PiEngine, chatId: 
 		env: {
 			chatId,
 			cacheRoot: PATHS.figures,
-			...(library.reader.hasBooks() ? { library: { reader: library.reader, pdfPath: (bookId: string) => stores.libraryStore.pdfPath(bookId) } } : {}),
+			...(library.reader.hasBooks() ? { library: { reader: library.reader, pdfPath: (bookId: string) => stores.libraryStore.pdfPath(bookId), cropPage: (bookId: string, page: number, claim: string) => cropPagePicture(bookId, page, claim) } } : {}),
 			search: searchProvider,
 			headless: getHeadless,
 		},

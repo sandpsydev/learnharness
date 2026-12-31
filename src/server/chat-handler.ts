@@ -35,6 +35,7 @@ import { searchAvailable, searchProvider, searchStatus } from "./search.ts";
 import { extensionLastSeen } from "./verify.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { library } from "./library.ts";
+import { cropPagePicture } from "./library-crops.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import {
 	extractionEnabled,
@@ -121,7 +122,7 @@ const jobRunner = createJobRunner({
 	figureEnv: () => ({
 		cacheRoot: PATHS.figures,
 		...(library.reader.hasBooks()
-			? { library: { reader: library.reader, pdfPath: (bookId: string) => stores.libraryStore.pdfPath(bookId) } }
+			? { library: { reader: library.reader, pdfPath: (bookId: string) => stores.libraryStore.pdfPath(bookId), cropPage: (bookId: string, page: number, claim: string) => cropPagePicture(bookId, page, claim) } }
 			: {}),
 		search: searchProvider,
 		headless: getHeadless,

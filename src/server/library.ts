@@ -15,7 +15,7 @@ import * as path from "node:path";
 import { createLocalEmbedder, EMBEDDING_MODEL, modelFilesPresent } from "../agent/library/local-embedder.ts";
 import { embedBook, indexNoteBook, indexPdfBook, type IndexerDeps } from "../agent/library/indexer.ts";
 import { createLibrarySearcher, type LibraryReader } from "../agent/library/searcher.ts";
-import { piEngineForSpec } from "../agent/models.ts";
+import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { getHeadless } from "../agent/subagents/headless.ts";
 import { pdfPageCountOf } from "../agent/subagents/pdf-ops.ts";
 import type { LibraryToolContext } from "../agent/tools/library.ts";
@@ -73,6 +73,22 @@ function visionDeps(): IndexerDeps["vision"] {
 	if (!spec) return null;
 	try {
 		return { engine: piEngineForSpec(spec, true), headless: getHeadless() };
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The vision slot's engine for a single quick look at one page (the cheapest tier that can look at a
+ * picture: the same slot the library's vision pass and the figure finder draw), at the lowest
+ * thinking level it supports. Null when the slot is not set up or its provider is not signed in.
+ */
+export function libraryVisionEngine(): PiEngine | null {
+	if (!visionStatus().available) return null;
+	const spec = resolveRoleSpec("pdfReader", readSettingsWithModelDefaults());
+	if (!spec) return null;
+	try {
+		return piEngineForSpec({ ...spec, thinkingLevel: "low" }, true);
 	} catch {
 		return null;
 	}

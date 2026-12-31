@@ -50,7 +50,7 @@ function queue(): { tail: Promise<unknown> } {
 	return (g.__lhLibraryPageQueue ??= { tail: Promise.resolve() });
 }
 
-function inQueue<T>(job: () => Promise<T>): Promise<T> {
+export function inQueue<T>(job: () => Promise<T>): Promise<T> {
 	const q = queue();
 	const run = q.tail.then(job, job);
 	q.tail = run.catch(() => undefined);

@@ -256,3 +256,41 @@ describe("a library picture that misses the main thing asked goes on to the web"
 		assert.equal(again.image?.file, first.image?.file);
 	});
 });
+
+
+describe("a library figure card shows the box of the figure, not the whole textbook page", () => {
+	const good = {
+		id: "c1",
+		shows: "Sabiston Fig. 35.1: labelled cut-away of the breast with branching milk ducts.",
+		key_feature: "the duct tree converging under the nipple",
+		confident: true,
+	};
+	const boxPng = new Uint8Array(Buffer.from(PNG));
+	const turns = (): Array<[string, unknown]>[] => [[["slides_search", { query: "breast milk ducts" }]], [["look", { id: "c1" }]], [["show_image", good]]];
+
+	it("asks the shared crop for that page and the sentence, and shows what it returns", async () => {
+		const asked: Array<[string, number, string]> = [];
+		const lib = { ...library(P847)!, cropPage: async (b: string, p: number, claim: string) => (asked.push([b, p, claim]), boxPng) };
+		const result = await run(turns(), env({ library: lib, fetchImpl: emptyWeb([]) }));
+		assert.equal(result.outcome, "image");
+		assert.equal(asked.length, 1);
+		assert.deepEqual(asked[0]!.slice(0, 2), ["book_sab", 847]);
+		assert.match(asked[0]![2], /duct tree converging/);
+	});
+	it("keeps the page picture when the crop cannot be found with confidence", async () => {
+		const lib = { ...library(P847)!, cropPage: async () => null };
+		const result = await run(turns(), env({ library: lib, fetchImpl: emptyWeb([]) }));
+		assert.equal(result.outcome, "image");
+		assert.equal(result.image?.title, TITLE_847);
+	});
+	it("keeps the page picture when the crop fails", async () => {
+		const lib = {
+			...library(P847)!,
+			cropPage: async () => {
+				throw new Error("boom");
+			},
+		};
+		const result = await run(turns(), env({ library: lib, fetchImpl: emptyWeb([]) }));
+		assert.equal(result.outcome, "image");
+	});
+});

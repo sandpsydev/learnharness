@@ -55,7 +55,6 @@ import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext } from "@/components/session-overlay";
 import { FigureRefsContext, type FigureRefsValue } from "@/components/figure-refs";
 import { FigurePeek } from "@/components/figure-peek";
-import { CitedPages } from "@/components/cited-pages";
 import { scrollSessionTarget } from "@/components/session-navigation";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArrowRightIcon, DumbbellIcon, WaypointsIcon } from "lucide-react";
@@ -1594,8 +1593,6 @@ export function Chat({
 														return (
 															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
 																<MessageResponse>{part.text}</MessageResponse>
-																{/* A page the text cites ("Nelson 22nd p.1982") shows its picture under the text. */}
-																<CitedPages text={part.text ?? ""} streaming={status === "streaming" && isLastPart} />
 															</div>
 														);
 													}

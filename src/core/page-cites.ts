@@ -1,21 +1,26 @@
 /**
- * CITED PAGES (medical fork): the pure rules that turn a page the teacher cites as
- * plain text ("Nelson 22nd p.1982", "*Schwartz* 2019, p.597", "Acute abdomen, slide 7")
- * into the picture of that page of the learner's library book.
+ * LIBRARY MENTIONS (medical fork): the pure rules that find, in the teacher's text, every
+ * mention of a page, figure or table of a library book ("Nelson 22nd p.1982", "*Schwartz* 2019,
+ * p.597", "Nelson Fig. 379.1 (p.2970)", "(Nelson Fig. 210.4, near p.1983)", "See Nelson Fig.
+ * 210.4", "Table 27.2 and 27.3 of Nelson", "Acute abdomen, slide 7") so each can be a blue link
+ * that opens the cropped figure, table or passage.
  *
- * The teacher is told to cite what it reads as `book p.N`, and the library's N is
- * always the PDF page (the same number the search labels, the reader and the page
- * renderer use). So there is no printed-number layer to map: p.1982 is the 1982nd page
- * of the book's PDF. What this module does is (1) find the citations in a run of text,
- * (2) work out which library book the words before the page number name, and (3) say,
- * for each cited page, either "show this page" or, in a plain line, why it cannot be shown.
+ * The teacher is told to cite what it reads as `book p.N`, and the library's N is always the PDF
+ * page (the same number the search labels, the reader and the page renderer use). A figure or
+ * table named with a book but no page is looked up by its own number when the link is opened.
+ *
+ * What this module does: (1) find the mentions in a run of text, (2) work out which library book
+ * the words before (or earlier in the same sentence) name, and (3) take out the sentence that
+ * makes the point, which is what the crop is chosen by. A mention that cannot be tied to one
+ * library book is left as plain text.
  *
  * Nothing here reads a prompt, a file or the network. Node-free (no React, no fs), so the
- * chat, the tests and the route share it.
+ * chat, the tests and the routes share it.
  */
 import type { LibraryBookKind } from "./contracts/library.ts";
-import { bookWordsOf, type FigureCardRef } from "./figure-refs.ts";
+import { bookWordsOf } from "./figure-refs.ts";
 import { citationFor } from "./library.ts";
+import { findLabelMarkers, type ItemLabel } from "./page-regions.ts";
 
 /** What the matcher needs to know of a library book. */
 export interface CiteBook {
@@ -25,40 +30,7 @@ export interface CiteBook {
 	pageCount: number;
 }
 
-/** One cited page of a book that is in the library: show its picture. */
-export interface CitedPageShown {
-	kind: "page";
-	/** `<bookId>:<page>`: one key per picture, whatever number of times the page is cited. */
-	key: string;
-	book: CiteBook;
-	page: number;
-	/** The library's own label for the page ("<title> p.N", "<lecture>, slide N"). */
-	label: string;
-}
-
-/** One cited page that cannot be shown, with the plain line that says so. */
-export interface CitedPageMissing {
-	kind: "missing";
-	key: string;
-	reason: "no-book" | "ambiguous" | "no-page";
-	/** The book as the teacher named it ("Nelson 22nd"). */
-	name: string;
-	page: number;
-	line: string;
-}
-
-export type CitedPage = CitedPageShown | CitedPageMissing;
-
-export interface CitedPageResult {
-	/** Distinct cited pages in order of first mention, at most MAX_PAGE_PICTURES pictures. */
-	items: CitedPage[];
-	/** Cited pages that were left out only because the cap was reached. */
-	more: number;
-}
-
-/** A message that cites more distinct pages than this shows the first ones and says how many more. */
-export const MAX_PAGE_PICTURES = 6;
-/** A range ("pp. 595-597") up to this many pages shows every page; a longer one shows its first page. */
+/** A range ("pp. 595-597") up to this many pages names every page; a longer one names its first page. */
 export const MAX_RANGE_PAGES = 3;
 
 // ─── reading the text ────────────────────────────────────────────────────────
@@ -113,7 +85,10 @@ const ABBREVIATIONS = new Set(["ed", "eds", "edn", "vol", "no", "al", "fig", "fi
 
 /** The clause before a marker: after the last ";", bracket, line break, sentence end or earlier marker. */
 function clauseBefore(text: string, at: number, floor: number): string {
-	let seg = text.slice(Math.max(floor, at - LOOKBACK), at);
+	// "Nelson (Fig. 3, p.4)": the bracket opens right at the mention, so the name is before it.
+	const open = /[(\[]\s*$/.exec(text.slice(Math.max(floor, at - 4), at));
+	if (open) at -= open[0].length;
+	let seg = text.slice(Math.max(floor, at - LOOKBACK), at).replace(/(\d)[–—](\d)/g, "$1-$2");
 	const cut = Math.max(seg.lastIndexOf(";"), seg.lastIndexOf("("), seg.lastIndexOf(")"), seg.lastIndexOf("["), seg.lastIndexOf("]"), seg.lastIndexOf("\n"), seg.lastIndexOf("—"), seg.lastIndexOf("–"));
 	if (cut >= 0) seg = seg.slice(cut + 1);
 	// A sentence end, but not the dot of "ed.", "vol." or "Dr." — those stay inside the name.
@@ -131,7 +106,7 @@ const WEAK_WORDS = new Set(["full", "text", "review", "manual", "guide", "guideb
 const NOT_A_NAME = new Set([
 	"see", "table", "fig", "figs", "figure", "figures", "chapter", "ch", "section", "sec", "box", "page", "pages", "slide", "slides", "panel", "plate", "video", "supplement", "appendix",
 	"case", "patient", "step", "day", "week", "in", "on", "at", "the", "an", "and", "or", "of", "for", "from", "to", "with", "per", "via", "also", "cf", "ref", "refs", "reference",
-	"references", "library", "book", "books", "text", "above", "below", "here", "there", "this", "that", "these", "those", "note", "notes", "item", "items", "line", "lines",
+	"references", "as", "by", "per", "according", "like", "than", "but", "so", "if", "when", "while", "after", "before", "because", "since", "both", "all", "now", "then", "again", "next", "first", "second", "third", "see", "library", "book", "books", "text", "above", "below", "here", "there", "this", "that", "these", "those", "note", "notes", "item", "items", "line", "lines",
 ]);
 
 /** A trailing edition or year on a name: "22nd", "22nd ed.", "(22nd edition)", "2019", "ed. 22", "22". */
@@ -225,84 +200,157 @@ function matchWords(words: ReadonlySet<string>, numbers: ReadonlyArray<string>, 
 	return top.length === 1 ? { book: top[0]!.book } : { ambiguous: true };
 }
 
-// ─── resolving a message ─────────────────────────────────────────────────────
+// ─── mentions ────────────────────────────────────────────────────────────────
 
-const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
-
-/** The pages a figure card of this chat already shows (the figure links cover those mentions). */
-function coveredByCard(book: CiteBook, page: number, cards: ReadonlyArray<FigureCardRef>): boolean {
-	if (cards.length === 0) return false;
-	const titleWords = bookWordsOf(book.title);
-	return cards.some((c) => c.page === page && c.bookWords.size > 0 && [...c.bookWords].some((w) => titleWords.has(w)));
+/** One mention in a run of text: where it is and what it names. */
+export interface LibraryMention {
+	/** Span of the link text in the run: the book name when it stands right before, through the last marker. */
+	start: number;
+	end: number;
+	book: CiteBook;
+	/** The pages the mention names (empty when only a figure or table is named). */
+	pages: number[];
+	/** Figures and tables it names. */
+	labels: ItemLabel[];
+	/** The sentence (or bullet) that makes the point, citation and markdown taken out: what the crop is chosen by. */
+	claim: string;
 }
 
-export interface ResolveOptions {
-	/** The figure cards of this chat: a page one of them already shows is not shown twice. */
-	cards?: ReadonlyArray<FigureCardRef>;
+/** Only separators between two markers of one mention ("Fig. 379.1 (p.2970)", "Fig. 210.4, near p.1983", "p.597, Fig. 17-21 and panel C"). */
+const JOINER = /^[\s,;:·()\[\]–—-]*(?:(?:and|or|near|on|at|in|around|about|see|also|from|of|panel\s+[A-Ha-h]|&)\b[\s,;:·()\[\]–—-]*)*$/i;
+/** A bare "panel C" after a figure is part of the mention. */
+const PANEL = /^\s*,?\s*panels?\s+[A-Ha-h](?![A-Za-z])/i;
+
+interface RawMarker {
+	start: number;
+	end: number;
+	pages: number[];
+	labels: ItemLabel[];
+}
+
+function markersIn(text: string): RawMarker[] {
+	const out: RawMarker[] = [...findPageMarkers(text).map((m) => ({ ...m, labels: [] as ItemLabel[] })), ...findLabelMarkers(withoutCode(text)).map((m) => ({ ...m, pages: [] as number[] }))];
+	return out.sort((a, b) => a.start - b.start || b.end - a.end).filter((m, i, all) => !all.slice(0, i).some((o) => m.start < o.end && o.start < m.end));
+}
+
+/** Sentence end: a stop or ?!, then space and a capital, a digit or an opening mark, not after "Fig." and the like. */
+function sentenceBounds(text: string, at: number, to: number): { from: number; to: number } {
+	let from = 0;
+	for (const m of text.slice(0, at).matchAll(/([A-Za-z]*)[.!?](?:["”’)\]]*)\s+(?=[A-Z0-9(“"*_])|\n+/g)) {
+		if (m[1] && ABBREVIATIONS.has(m[1].toLowerCase())) continue;
+		if (/^\d+$/.test(m[1] ?? "") && m[0].startsWith(`${m[1]}.`)) continue;
+		from = m.index! + m[0].length;
+	}
+	let end = text.length;
+	for (const m of text.slice(to).matchAll(/([A-Za-z]*)[.!?](?:["”’)\]]*)(?:\s+(?=[A-Z0-9(“"*_])|$)|\n+/g)) {
+		if (m[1] && ABBREVIATIONS.has(m[1].toLowerCase())) continue;
+		if (/^(?:p|pp)$/i.test(m[1] ?? "")) continue;
+		end = to + m.index! + m[0].length;
+		break;
+	}
+	return { from, to: end };
+}
+
+const CLAIM_MAX = 420;
+
+/** The sentence that holds a mention, markdown and the mention's own words taken out, with the sentence before when it is short. */
+export function claimAround(text: string, start: number, end: number, markers: ReadonlyArray<{ start: number; end: number }> = []): string {
+	let { from, to } = sentenceBounds(text, start, end);
+	const clean = (a: number, b: number): string => {
+		let out = "";
+		let at = a;
+		for (const m of markers.filter((m) => m.start < b && m.end > a).sort((x, y) => x.start - y.start)) {
+			out += text.slice(at, Math.max(at, m.start));
+			at = Math.max(at, m.end);
+		}
+		out += text.slice(at, b);
+		return out
+			.replace(/[*_`~#>|]/g, " ")
+			.replace(/[(\[]\s*[,;:.]*\s*[)\]]/g, " ")
+			.replace(/\s+([.,;:!?])/g, "$1")
+			.replace(/\s+/g, " ")
+			.trim();
+	};
+	let claim = clean(from, to);
+	if (claim.split(/\s+/).length < 7 && from > 0) {
+		const before = sentenceBounds(text, Math.max(0, from - 1), Math.max(0, from - 1));
+		claim = `${clean(before.from, from)} ${claim}`.trim();
+	}
+	return claim.length > CLAIM_MAX ? claim.slice(0, CLAIM_MAX) : claim;
 }
 
 /**
- * The pages a run of text cites, resolved against the library.
+ * The mentions of library books in a run of text (one paragraph or bullet), in order.
  *
- * With no book in the library nothing is reported: the teacher is not told about a library
- * then, so a "p.4" it writes is general reading, not a page of the learner's own book.
+ * A marker run ("Fig. 379.1 (p.2970)") takes its book from the words just before it, back to
+ * the start of the clause. With none, it takes the book named earlier in the same sentence or
+ * bullet ("Nelson p.291 and p.293", "Nelson: Fig. 3, then Table 2"). With no book in the
+ * library, or a name that fits none or several, nothing is reported.
  */
-export function resolveCitedPages(text: string, books: ReadonlyArray<CiteBook>, options: ResolveOptions = {}): CitedPageResult {
-	if (books.length === 0 || !text) return { items: [], more: 0 };
-	const cards = options.cards ?? [];
-	const seen = new Set<string>();
-	const items: CitedPage[] = [];
-	let more = 0;
+export function findLibraryMentions(text: string, books: ReadonlyArray<CiteBook>): LibraryMention[] {
+	if (books.length === 0 || !text) return [];
+	const markers = markersIn(text);
+	if (markers.length === 0) return [];
+	const runs: RawMarker[][] = [];
+	for (const m of markers) {
+		const last = runs[runs.length - 1];
+		const prev = last?.[last.length - 1];
+		const gap = prev ? text.slice(prev.end, m.start) : "";
+		if (prev && gap.length <= 24 && (JOINER.test(gap) || gap.trim() === "")) last!.push(m);
+		else runs.push([m]);
+	}
+	const out: LibraryMention[] = [];
 	let floor = 0;
-	let previous: { naming: Naming; match: BookMatch; end: number } | null = null;
-	for (const marker of findPageMarkers(text)) {
-		let naming = namingOf(clauseBefore(text, marker.start, floor));
-		let match: BookMatch;
-		if (!naming.bare && naming.clauseWords.size === 0 && previous && /^[\s,;]*(?:and|&|or)?\s*$/i.test(text.slice(previous.end, marker.start))) {
-			// "Nelson p.291 and p.293": the second page belongs to the book the first one named.
-			naming = previous.naming;
-			match = previous.match;
-		} else {
-			if (!naming.bare && naming.clauseWords.size === 0) continue;
-			match = matchBook(naming, books);
-			if (!match && !naming.bare) continue;
-		}
-		previous = { naming, match, end: marker.end };
-		floor = marker.end;
-		for (const page of marker.pages) {
-			let entry: CitedPage;
-			const name = naming.spoken || naming.raw;
-			if (match && "book" in match) {
-				const { book } = match;
-				if (page < 1 || page > book.pageCount) {
-					entry = {
-						kind: "missing",
-						key: `${book.id}:${page}`,
-						reason: "no-page",
-						name,
-						page,
-						line: `Couldn't show ${name} p.${page}: your library copy of “${book.title}” has ${plural(book.pageCount, "page", "pages")}.`,
-					};
-				} else {
-					if (coveredByCard(book, page, cards)) continue;
-					entry = { kind: "page", key: `${book.id}:${page}`, book, page, label: citationFor(book, page) };
-				}
-			} else if (match) {
-				entry = { kind: "missing", key: `ambiguous:${naming.bare.toLowerCase()}:${page}`, reason: "ambiguous", name, page, line: `Couldn't show ${name} p.${page}: more than one book in your library matches that name.` };
-			} else {
-				entry = { kind: "missing", key: `none:${naming.bare.toLowerCase()}:${page}`, reason: "no-book", name, page, line: `Couldn't show ${name} p.${page}: that book isn't in your library.` };
-			}
-			if (seen.has(entry.key)) continue;
-			seen.add(entry.key);
-			if (entry.kind === "page" && items.filter((i) => i.kind === "page").length >= MAX_PAGE_PICTURES) {
-				more++;
+	let earlier: { book: CiteBook; end: number } | null = null;
+	for (const run of runs) {
+		let start = run[0]!.start;
+		let end = run[run.length - 1]!.end;
+		const panel = PANEL.exec(text.slice(end));
+		if (panel) end += panel[0].length;
+		// "(p.2970)": a bracket opened inside the mention is closed with it.
+		const span = text.slice(start, end);
+		if ((span.match(/\(/g)?.length ?? 0) > (span.match(/\)/g)?.length ?? 0) && text[end] === ")") end++;
+		const clauseFloor = floor;
+		const naming = namingOf(clauseBefore(text, start, clauseFloor));
+		let book: CiteBook | null = null;
+		if (naming.bare || naming.clauseWords.size > 0) {
+			const match = matchBook(naming, books);
+			if (match && "book" in match) book = match.book;
+			// A name that fits several books, or none, is not guessed at; neither is a name-less clause that merely mentions something.
+			if (!book && naming.bare) {
+				floor = end;
 				continue;
 			}
-			items.push(entry);
 		}
+		// A page with no name ("... (p.737)") belongs to the book the paragraph named last; a bare figure or table only within its sentence.
+		const sameSentence = !/[.!?]["”’)\]]*\s/.test(text.slice(earlier?.end ?? 0, start));
+		if (!book && earlier && (sameSentence || run.some((m) => m.pages.length > 0))) book = earlier.book;
+		floor = end;
+		if (!book) continue;
+		earlier = { book, end };
+		// The link takes in the book's name when it stands right before the marker ("Nelson Fig. 379.1").
+		if (naming.bare) {
+			const before = text.slice(Math.max(clauseFloor, start - 90), start);
+			const at = before.toLowerCase().lastIndexOf(naming.bare.toLowerCase());
+			if (at >= 0 && /^[\s,(*_]*(?:\d{1,2}(?:st|nd|rd|th)(?:\s+ed(?:ition|n)?\.?)?|(?:19|20)\d\d[a-z]?)?[\s,(]*$/i.test(before.slice(at + naming.bare.length))) start = Math.max(0, start - before.length) + at;
+		}
+		const pages = [...new Set(run.flatMap((m) => m.pages))].filter((n) => n >= 1 && n <= book!.pageCount);
+		const labels = run.flatMap((m) => m.labels).filter((l, i, all) => all.findIndex((o) => o.kind === l.kind && o.id === l.id) === i);
+		if (run.some((m) => m.pages.length > 0) && pages.length === 0 && labels.length === 0) continue;
+		out.push({ start, end, book, pages, labels, claim: claimAround(text, run[0]!.start, run[run.length - 1]!.end, [...markers, { start, end }]) });
 	}
-	return { items, more };
+	return out;
 }
 
-/** The route a cited page's picture is served from (a library page rendered on demand, then kept). */
-export const citedPageImagePath = (bookId: string, page: number): string => `/api/library/pages/${bookId}/${page}`;
+/** The link a mention opens: a page of its own that works the crop out when it is opened. */
+export function mentionHref(m: Pick<LibraryMention, "book" | "pages" | "labels" | "claim">): string {
+	const q = new URLSearchParams({ b: m.book.id });
+	if (m.pages.length) q.set("p", m.pages.join(","));
+	if (m.labels.length) q.set("f", m.labels.map((l) => `${l.kind}:${l.id}`).join(","));
+	if (m.claim) q.set("q", m.claim);
+	return `/cite?${q.toString()}`;
+}
+
+/** The library's own label for a mention ("<title> p.N", "<lecture>, slide N") for plain lines and titles. */
+export const mentionTitle = (m: Pick<LibraryMention, "book" | "pages" | "labels">): string =>
+	m.pages.length ? citationFor(m.book, m.pages[0]!) : m.book.title;

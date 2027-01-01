@@ -72,9 +72,8 @@ function line(item: VerifyItem): { id: string; status: string; prompt: string; c
 	};
 }
 
-const PROVISIONAL_REMINDER =
-	"Queued. The paired browser extension asks these one at a time and returns finished answers automatically when automatic mode is enabled. Manual controls remain available. Teaching continues now, nothing waits. " +
-	"Until an answer arrives, mark each related management claim as provisional in the lesson (e.g. “(provisional — awaiting UpToDate Expert AI)”). " +
+const QUEUED_REMINDER =
+	"Queued. The paired browser extension asks these one at a time and returns finished answers automatically when automatic mode is enabled. Manual controls remain available. Nothing waits for it and nothing depends on it: check each related management claim against the learner's books, guidelines or PubMed first, and teach it with that source. " +
 	"When the answer arrives it comes back as a message: compare, correct what differs, and cite it.";
 
 /** The guard every question passes before it is queued. */
@@ -115,7 +114,7 @@ export function verifyTools(ctx: VerifyToolContext): Record<string, AgentTool<an
 				: {}),
 			...(screened.rejected.length > 0 ? { rejected: screened.rejected } : {}),
 			queue: existing().filter((i) => i.status === "queued" || i.status === "asked").map(line),
-			...(added.length > 0 ? { reminder: PROVISIONAL_REMINDER } : {}),
+			...(added.length > 0 ? { reminder: QUEUED_REMINDER } : {}),
 		};
 	}) as NonNullable<AgentTool<any>["execute"]>;
 	return {

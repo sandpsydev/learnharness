@@ -167,7 +167,7 @@ describe("Expert AI questions per learner message", () => {
 		assert.equal(d.queued.length, 2);
 		assert.equal(d.notQueued, undefined);
 		assert.equal(d.limit, undefined);
-		assert.match(d.reminder ?? "", /provisional/);
+		assert.match(d.reminder ?? "", /nothing depends on it/);
 	});
 
 	it("the owner's overview request: 6 questions queue the first 2 and say plainly that 4 were not", async () => {
@@ -191,7 +191,7 @@ describe("Expert AI questions per learner message", () => {
 		assert.equal(d.queued.length, 0);
 		assert.equal(d.notQueued.length, 3);
 		assert.match(d.limit, /0 queued, 3 NOT queued/);
-		assert.equal(d.reminder, undefined, "no provisional reminder when nothing was queued");
+		assert.equal(d.reminder, undefined, "no reminder when nothing was queued");
 		assert.equal(store.prompts.length, 2, "nothing more reached the queue");
 	});
 

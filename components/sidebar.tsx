@@ -7,7 +7,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import { AnkiDialog } from "@/components/anki-dialog";
 import type { ChatDeleteMode } from "@/src/core";
-import { CircleHelpIcon, DumbbellIcon, EyeIcon, EyeOffIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { CircleHelpIcon, DumbbellIcon, EyeIcon, EyeOffIcon, FolderPlusIcon, ListChecksIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import {
 	DoneTick,
 	FolderNameInput,
@@ -1010,6 +1010,17 @@ function SessionsSidebar() {
 					    New session — quiet, bottom-pinned, opens the centered
 					    dialog (also mod+, in the keyboard registry). */}
 					<div className="px-3 pb-3 pt-1">
+						{/* The Expert AI queue (unattended asking): what automatic asking
+						    is doing, and Try again / Skip / Clear old, at laptop width too.
+						    The phone reaches the same screen from its own tab bar. */}
+						<Link
+							href="/queue"
+							data-testid="expert-ai-queue-entry"
+							className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						>
+							<ListChecksIcon className="size-3" />
+							Expert AI queue
+						</Link>
 						<Hint label="Settings" action="open-settings" side="right">
 							<button
 								type="button"

@@ -10,7 +10,7 @@ import { DEFAULT_CONFIG, isExpertUrl, validateConfig } from "../extension/config
 import { Attempts } from "../extension/attempts";
 import { ExtensionController } from "../extension/controller";
 import type { ControllerPorts, PageResult } from "../extension/controller";
-import { ACCESS_HELP, EXPERT_PAGE, answerContainer, canSubmit, clearDraft, promptEvidence, questionBox, readAnswerWithSources, conversationIsFresh, fillQuestion, readAnswer, startConversation, submitQuestion } from "../extension/expert-page";
+import { ACCESS_HELP, NOTICE_HELP, EXPERT_PAGE, noticeShown, startScreen, answerContainer, canSubmit, clearDraft, promptEvidence, questionBox, readAnswerWithSources, conversationIsFresh, fillQuestion, readAnswer, startConversation, submitQuestion } from "../extension/expert-page";
 import type { Answer, QueueItem, SessionState } from "../extension/types";
 import { describePhase, referenceLines } from "../extension/ui";
 
@@ -184,6 +184,62 @@ describe("extension page adapter (local fixture only)", () => {
       dialog.removeAttribute("hidden");
       shell.setAttribute("hidden", "");
       assert.equal(questionBox(document), box, "a hidden shell hides its descendants");
+    }
+  });
+  it("a notice with Accept and Decline needs a person: it is named, nothing is filled and nothing is clicked", () => {
+    const notice = readFileSync(new URL("./fixtures/extension/expert-ai-notice.html", import.meta.url), "utf8");
+    const { document, box } = page();
+    const holder = document.createElement("div");
+    holder.innerHTML = notice; // under class names the extension has never seen
+    document.body.append(holder);
+    for (const element of holder.querySelectorAll<HTMLElement>("*")) element.getClientRects = () => [{ width: 320, height: 40 }] as unknown as DOMRectList;
+    let clicks = 0;
+    document.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => clicks++));
+    assert.equal(noticeShown(document), true);
+    assert.equal(startScreen(document), "blocked", "not mistaken for a loading or a ready page");
+    assert.throws(() => questionBox(document), (error: Error & { kind?: string }) => error.message === NOTICE_HELP && error.kind === "popup");
+    assert.throws(() => startConversation(document), { message: NOTICE_HELP });
+    assert.throws(() => fillQuestion(document, "Generic question."), { message: NOTICE_HELP });
+    assert.equal(clicks, 0, "neither Accept nor Decline nor anything else was pressed");
+    assert.equal(box.textContent, "", "nothing was typed");
+    // Once a person has answered it, the page is usable again.
+    holder.setAttribute("hidden", "");
+    assert.equal(noticeShown(document), false);
+    assert.equal(questionBox(document), box);
+  });
+  it("a pop-up the site adds later, under a name the extension has never seen, still stops asking; closed shells never do", () => {
+    const { document, box } = page();
+    const shell = document.createElement("div");
+    shell.className = "ec-some-future-announcement-modal ec-modal";
+    shell.getClientRects = () => [{ width: 948, height: 0 }] as unknown as DOMRectList; // closed: an empty, zero-height shell
+    document.body.append(shell);
+    assert.equal(questionBox(document), box, "a closed shell is not a pop-up");
+    shell.innerHTML = readFileSync(new URL("./fixtures/extension/expert-ai-open-popup.html", import.meta.url), "utf8");
+    (shell.firstElementChild as HTMLElement).getClientRects = () => [{ width: 320, height: 160 }] as unknown as DOMRectList;
+    let clicks = 0;
+    document.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => clicks++));
+    assert.equal(startScreen(document), "blocked");
+    assert.throws(() => questionBox(document), (error: Error & { kind?: string }) => error.kind === "popup" && /pop-up/.test(error.message));
+    assert.equal(clicks, 0);
+  });
+  it("the same notice as a whole page, with no question box, is still a notice and not a sign-in or a slow page", () => {
+    const notice = readFileSync(new URL("./fixtures/extension/expert-ai-notice.html", import.meta.url), "utf8");
+    const { document } = parseHTML(`<html><body>${notice}</body></html>`);
+    Object.defineProperty(document, "defaultView", { configurable: true, value: {} });
+    for (const element of document.querySelectorAll<HTMLElement>("*")) element.getClientRects = () => [{ width: 320, height: 40 }] as unknown as DOMRectList;
+    assert.equal(startScreen(document), "blocked");
+    assert.throws(() => questionBox(document), { message: NOTICE_HELP });
+  });
+  it("one button alone is not a notice: Accept without Decline, or Decline without Accept, does not stop asking", () => {
+    for (const keep of ["accept", "decline"]) {
+      const { document, box } = page();
+      const holder = document.createElement("div");
+      holder.innerHTML = readFileSync(new URL("./fixtures/extension/expert-ai-notice.html", import.meta.url), "utf8");
+      holder.querySelector(`[data-fixture="${keep === "accept" ? "decline" : "accept"}"]`)!.remove();
+      document.body.append(holder);
+      for (const element of holder.querySelectorAll<HTMLElement>("*")) element.getClientRects = () => [{ width: 320, height: 40 }] as unknown as DOMRectList;
+      assert.equal(noticeShown(document), false, keep);
+      assert.equal(questionBox(document), box);
     }
   });
   it("blocks a non-zero-size shell itself and ignores zero-width shells", () => {

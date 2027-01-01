@@ -4,7 +4,8 @@ import { Attempts } from "./attempts";
 import { ExtensionController } from "./controller";
 import { HIDDEN_HELP } from "./expert-page";
 import { errorMessage } from "./types";
-import type { ActiveQuestion, Config, QueueItem, Request, SessionState } from "./types";
+import { PageProblem } from "./problems";
+import type { ActiveQuestion, Command, Config, Health, QueueItem, Request, SessionState } from "./types";
 import type { Evidence, PageResult } from "./controller";
 
 const ready = Promise.all([
@@ -88,6 +89,11 @@ const interruptions = {
     await chrome.storage.local.set({ interruptions: all });
   },
   async reset() { await chrome.storage.local.set({ interruptions: null }); },
+};
+/** What the unattended mode remembers between checks. Durable, so a browser restart forgets nothing. */
+const health = {
+  async get(): Promise<Health> { await ready; return (await chrome.storage.local.get<{ health?: Health | null }>("health")).health ?? {}; },
+  async set(value: Health) { await ready; await chrome.storage.local.set({ health: value }); },
 };
 let clipboardCreating: Promise<void> | undefined;
 async function clipboard(text: string) {
@@ -203,7 +209,11 @@ async function submit(tabId: number, item: QueueItem, requestId: string, automat
     // A hidden managed page (minimized or covered window) is brought forward below, once its script is up.
     if (!automatic && (!tab.active || !win.focused)) return { ok: false, submitted: false, untouched: true, error: "Keep the Expert AI tab visible and its window focused, then retry." };
     elsewhere = undefined;
-    if (tab.url && !isExpertUrl(tab.url)) {
+    if (!tab.url && tab.status === "complete" && automatic) {
+      // Chrome hides the address of a page on a site this extension has no access to. A managed window that
+      // finished loading somewhere it cannot see is not on Expert AI: that is where a signed-out session lands.
+      elsewhere = "a page outside Expert AI";
+    } else if (tab.url && !isExpertUrl(tab.url)) {
       // A learner's own tab is never waited on. A managed page can pass through other addresses
       // while it redirects, so it gets the same bounded wait as a page that is still loading.
       if (!automatic) return { ok: false, submitted: false, untouched: true, error: "The tab is not on Expert AI, which can happen at a sign-in screen." };
@@ -215,12 +225,12 @@ async function submit(tabId: number, item: QueueItem, requestId: string, automat
     if (connected) break;
     await delay(400);
   }
-  if (!connected && elsewhere) return { ok: false, submitted: false, untouched: true, signedOut: true, error: `The Expert AI window stayed on ${elsewhere}, which is a sign-in or other page, for ${PAGE_READY_MS / 1000} seconds.` };
-  if (!connected) return { ok: false, submitted: false, untouched: true, error: `The Expert AI window did not become ready within ${PAGE_READY_MS / 1000} seconds. If it asks you to sign in, sign in there. Otherwise reload it or use manual paste-back.` };
+  if (!connected && elsewhere) return { ok: false, submitted: false, untouched: true, signedOut: true, kind: "signed-out", error: `The Expert AI window stayed on ${elsewhere}, which is a sign-in or other page, for ${PAGE_READY_MS / 1000} seconds.` };
+  if (!connected) return { ok: false, submitted: false, untouched: true, kind: "slow", error: `The Expert AI window did not become ready within ${PAGE_READY_MS / 1000} seconds. If it asks you to sign in, sign in there. Otherwise reload it or use manual paste-back.` };
   try {
     // Expert AI will not enable Send in a hidden page, and a covered or minimized window is hidden.
     // Bring the managed window forward and keep it there until Send has been pressed.
-    if (automatic && !(await revealManaged(tabId))) return { ok: false, submitted: false, untouched: true, hidden: true, error: HIDDEN_HELP };
+    if (automatic && !(await revealManaged(tabId))) return { ok: false, submitted: false, untouched: true, hidden: true, kind: "hidden", error: HIDDEN_HELP };
     return await chrome.tabs.sendMessage(tabId, { type: "lh-ask", prompt: item.prompt, requestId, automatic }, { frameId: 0 });
   } finally {
     if (automatic) await giveBackFocus(true);
@@ -245,14 +255,15 @@ async function probe(active: ActiveQuestion): Promise<Evidence> {
   if (!reply?.ok || !reply.verdict) return { verdict: "unknown", why: reply?.error ?? "Its tab gave no answer" };
   return { verdict: reply.verdict, why: reply.why ?? "", tabId };
 }
-const controller = new ExtensionController({ probe, fenceUnsent, interruptions, api: async () => new VerifyApi(await config()), read, write, focusExpert, submit, clipboard,
+const controller = new ExtensionController({ probe, fenceUnsent, interruptions, health, api: async () => new VerifyApi(await config()), read, write, focusExpert, submit, clipboard,
   completed: async (active) => {
     if (active.tabId !== undefined) await chrome.tabs.sendMessage(active.tabId, { type: "lh-returned", requestId: active.requestId }, { frameId: 0 });
   },
   collect: async (active) => {
-    if (active.tabId === undefined || (await read()).managedTabId !== active.tabId) throw new Error("The automatic question has no managed tab. Use manual return.");
-    const tab = await chrome.tabs.get(active.tabId);
-    if (!isExpertUrl(tab.url ?? "")) throw new Error("Sign in to Expert AI in its managed tab, then retry. The extension never signs in.");
+    if (active.tabId === undefined || (await read()).managedTabId !== active.tabId) throw new PageProblem("tab", "The automatic question has no managed tab. Use manual return.");
+    let tab: chrome.tabs.Tab;
+    try { tab = await chrome.tabs.get(active.tabId); } catch { throw new PageProblem("tab", "The managed Expert AI window was closed."); }
+    if (!isExpertUrl(tab.url ?? "")) throw new PageProblem("signed-out", "The Expert AI window is on another page, probably a sign-in. Sign in there; the extension never signs in.");
     const ask = () => chrome.tabs.sendMessage(active.tabId!, { type: "lh-collect", requestId: active.requestId }, { frameId: 0 });
     let reply = await ask().catch(() => undefined);
     if (!reply?.ok && await pageHidden(active.tabId)) {
@@ -260,7 +271,7 @@ const controller = new ExtensionController({ probe, fenceUnsent, interruptions, 
       try { if (await revealManaged(active.tabId, false)) reply = await ask().catch(() => reply); }
       finally { await giveBackFocus(true); }
     }
-    if (!reply?.ok) throw new Error(reply?.error ?? "The managed Expert AI page did not respond. Use manual return.");
+    if (!reply?.ok) throw new PageProblem(reply?.kind ?? "no-answer", reply?.error ?? "The managed Expert AI page did not respond. Use manual return.");
     return reply.answer;
   }, closeAttempt: async (requestId) => attempts.close(requestId) });
 const extensionPages = new Set([chrome.runtime.getURL("popup.html"), chrome.runtime.getURL("options.html")]);
@@ -339,16 +350,54 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   return true;
 });
 async function notice(error: unknown) { await write({ ...await read(), notice: errorMessage(error) }); }
+declare const __LH_BUILD__: string | undefined;
+/** The fingerprint of the build this worker came from (scripts/build-extension.mjs). */
+const BUILD = typeof __LH_BUILD__ === "string" ? __LH_BUILD__ : undefined;
+/**
+ * An app update rebuilds this extension's files on disk, but Chrome keeps running the worker it
+ * loaded before, next to the new page scripts, until someone clicks Reload on the Mac. So the
+ * worker compares its own fingerprint with the one on disk and reloads the extension itself. Never
+ * in the middle of a question, and only once per build, so a reload that changes nothing cannot loop.
+ */
+async function reloadIfRebuilt(): Promise<boolean> {
+  if (!BUILD) return false;
+  let onDisk: unknown;
+  try { onDisk = (await (await fetch(chrome.runtime.getURL("build.json"), { cache: "no-store" })).json()).id; } catch { return false; }
+  if (typeof onDisk !== "string" || !onDisk || onDisk === BUILD) return false;
+  const state = await read();
+  if (state.active || state.recovery) return false;
+  if ((await chrome.storage.local.get<{ reloadedFor?: string }>("reloadedFor")).reloadedFor === onDisk) return false;
+  await chrome.storage.local.set({ reloadedFor: onDisk });
+  // The page script in the managed tab dies with this worker; a fresh window is opened when next needed.
+  if (state.managedTabId !== undefined) await chrome.tabs.remove(state.managedTabId).catch(() => {});
+  chrome.runtime.reload();
+  return true;
+}
 const AUTOMATIC_ALARM = "expert-ai-queue";
+/**
+ * One check. It runs what the learner pressed in the app, asks or collects, and reports in plain
+ * words. The report goes out even while stopped or switched off: silence would look the same as
+ * nothing to ask. An older or closed app does not take the call, which changes nothing here.
+ */
 async function automaticTick() {
+  if (await reloadIfRebuilt()) return;
   const settings = await config();
   if (!settings.token) return;
   const automatic = settings.automatic !== false;
+  const api = new VerifyApi(settings);
+  const report = async () => {
+    const handled = await controller.handledCommands();
+    return api.status({ ...(await controller.report(automatic)), ...(handled.length ? { handled } : {}) }).catch(() => undefined);
+  };
   if (automatic) await controller.automaticTick();
-  // Sent even while paused or switched off: silence would look the same as nothing to ask.
-  // An older or closed app does not take this call, which changes nothing here.
-  const paused = automatic ? (await read()).automaticPaused : undefined;
-  await new VerifyApi(settings).status({ automatic, ...(paused ? { paused } : {}) }).catch(() => {});
+  let reply = await report();
+  // What the learner pressed in the app arrives with the reply to this report.
+  const commands: Command[] = (reply?.commands ?? []).filter((c) => (c.type === "resume" || c.type === "skip") && typeof c.id === "string");
+  if (commands.length) {
+    for (const command of commands) await controller.command(command).catch(() => {});
+    if (automatic) await controller.automaticTick();
+    reply = await report();
+  }
 }
 async function ensureAlarm() {
   if (!(await chrome.alarms.get(AUTOMATIC_ALARM))) await chrome.alarms.create(AUTOMATIC_ALARM, { periodInMinutes: 1 });

@@ -24,7 +24,7 @@ import { QueueView, type QueueRow } from "../components/phone-queue.tsx";
 import { SidebarToggle } from "../components/sidebar.tsx";
 import { DraftShell } from "../components/new-session.tsx";
 import type { useCaptures } from "../components/captures.tsx";
-import type { ChatListItem, GraphNode, OrganSystem } from "../src/core/index.ts";
+import type { ChatListItem, ExpertAiStatus, GraphNode, OrganSystem } from "../src/core/index.ts";
 
 const documentFor = (node: React.ReactNode) => parseHTML(`<html><body>${renderToStaticMarkup(node)}</body></html>`).document;
 const noop = async () => {};
@@ -201,7 +201,7 @@ describe("quick practice", () => {
 	});
 });
 
-describe("the Expert AI queue on the phone is view only", () => {
+describe("the Expert AI queue on the phone", () => {
 	const queue: QueueRow[] = [
 		{ id: "vq_1", chatId: "chat_a", chatTitle: "Furosemide and potassium", prompt: "What is the guideline basis for escalating IV furosemide?", status: "queued", createdAt: "2026-10-29T08:00:00.000Z" },
 		{ id: "vq_2", chatId: "chat_a", chatTitle: "Furosemide and potassium", prompt: "First-line treatment for hyperkalaemia with ECG changes?", status: "asked", createdAt: "2026-10-29T08:01:00.000Z" },
@@ -217,7 +217,14 @@ describe("the Expert AI queue on the phone is view only", () => {
 		assert.equal(rows[0]!.querySelector("a")!.getAttribute("href"), "/chat/chat_a");
 	});
 
-	it("has no way to ask, answer or dismiss: no buttons, fields or forms; the only links open sessions", () => {
+	const stopped: ExpertAiStatus = {
+		state: "stopped", headline: "Stopped: the Expert AI window stayed on a sign-in page.", action: "Sign in to Expert AI in the separate window the extension opened on the Mac.",
+		lastAnswerAt: "2026-11-29T17:14:00.000Z", nextAt: "2026-12-30T09:30:00.000Z", waiting: 2, asked: 0, aside: 1, expired: 1, askedToday: 0, dailyCap: 20, canResume: true, resumePending: false,
+	};
+	const aside = [{ id: "vq_3", chatId: "chat_a", chatTitle: "Furosemide and potassium", prompt: "A question that may have been sent.", createdAt: "2026-10-29T08:02:00.000Z", note: "Could not confirm it was sent, so it was not asked again." }];
+	const expired = [{ id: "vq_4", chatId: "chat_a", chatTitle: "Furosemide and potassium", prompt: "A question from weeks ago.", createdAt: "2026-10-01T08:02:00.000Z", note: "Waited more than 7 days, so it was not asked. It is kept here." }];
+
+	it("has no way to type into, ask or answer Expert AI: no fields or forms, and with nothing to steer no buttons either", () => {
 		for (const q of [queue, [], null]) {
 			const document = documentFor(<QueueView queue={q} />);
 			for (const selector of ["button", "input", "textarea", "select", "form", '[role="button"]', '[contenteditable]']) {
@@ -225,16 +232,38 @@ describe("the Expert AI queue on the phone is view only", () => {
 			}
 			for (const a of document.querySelectorAll("a")) assert.match(a.getAttribute("href") ?? "", /^\/chat\/[A-Za-z0-9_-]+$/);
 		}
-		assert.match(documentFor(<QueueView queue={queue} />).querySelector('[data-testid="queue-note"]')!.textContent!, /Asking happens on the Mac/);
+		assert.match(documentFor(<QueueView queue={queue} />).querySelector('[data-testid="queue-note"]')!.textContent!, /Nothing is typed into Expert AI from this page/);
 	});
 
-	it("says why questions are not going out, still with nothing to press", () => {
-		const document = documentFor(<QueueView queue={queue} stopped={{ why: "paused", waiting: 23, reason: "Sign in to Expert AI yourself.", lastAnswerAt: "2026-11-29T17:14:00.000Z" }} />);
-		const notice = document.querySelector('[data-testid="expert-ai-stopped"]')!.textContent!;
-		assert.match(notice, /23 questions waiting/);
-		assert.match(notice, /Sign in to Expert AI yourself/);
-		assert.equal(document.querySelectorAll("button").length, 0);
-		assert.equal(documentFor(<QueueView queue={queue} />).querySelector('[data-testid="expert-ai-stopped"]'), null);
+	it("says in plain words why questions are not going out, what to do, and when the last answer came", () => {
+		const document = documentFor(<QueueView queue={queue} status={stopped} aside={aside} expired={expired} onControl={() => {}} now={new Date("2026-12-30T09:00:00.000Z")} />);
+		const box = document.querySelector('[data-testid="expert-ai-status"]')!;
+		assert.equal(box.getAttribute("data-state"), "stopped");
+		assert.match(box.querySelector('[data-testid="status-headline"]')!.textContent!, /Stopped: the Expert AI window stayed on a sign-in page/);
+		assert.match(box.querySelector('[data-testid="status-action"]')!.textContent!, /Sign in to Expert AI/);
+		assert.match(box.querySelector('[data-testid="status-last-answer"]')!.textContent!, /Nov/);
+		assert.match(box.querySelector('[data-testid="status-today"]')!.textContent!, /0 of at most 20/);
+		assert.equal(documentFor(<QueueView queue={queue} />).querySelector('[data-testid="expert-ai-status"]'), null);
+	});
+
+	it("offers exactly the three presses: Try again, Skip this question and Clear old questions, each big enough for a thumb", () => {
+		const pressed: unknown[] = [];
+		const document = documentFor(<QueueView queue={queue} status={stopped} aside={aside} expired={expired} onControl={(c) => pressed.push(c)} />);
+		const buttons = [...document.querySelectorAll("button")];
+		assert.deepEqual([...new Set(buttons.map((b) => b.getAttribute("data-testid")))].sort(), ["control-clear-old", "control-resume", "control-skip"]);
+		assert.equal(document.querySelectorAll('[data-testid="control-skip"]').length, 3, "each waiting or set-aside question can be skipped; an expired one cannot");
+		for (const b of buttons) assert.match(b.className, /min-h-11/, "44px touch target");
+		for (const selector of ["input", "textarea", "select", "form", "[contenteditable]"]) assert.equal(document.querySelectorAll(selector).length, 0, selector);
+		assert.match(document.querySelector('[data-testid="aside-section"]')!.textContent!, /Could not confirm it was sent/);
+		assert.match(document.querySelector('[data-testid="expired-section"]')!.textContent!, /Too old to ask · 1/);
+	});
+
+	it("shows that a Try again press is waiting for the extension, and hides it when there is nothing to retry", () => {
+		const pending = documentFor(<QueueView queue={queue} status={{ ...stopped, resumePending: true }} onControl={() => {}} />);
+		assert.ok(pending.querySelector('[data-testid="resume-pending"]'));
+		assert.equal(pending.querySelector('[data-testid="control-resume"]')!.hasAttribute("disabled"), true);
+		const working = documentFor(<QueueView queue={queue} status={{ ...stopped, state: "working", headline: "Working.", action: undefined, canResume: false }} onControl={() => {}} />);
+		assert.equal(working.querySelector('[data-testid="control-resume"]'), null);
 	});
 
 	it("says so when nothing is waiting", () => {

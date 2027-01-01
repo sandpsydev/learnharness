@@ -33,6 +33,7 @@ import * as http from "node:http";
 import * as path from "node:path";
 import { PATHS } from "../../config.ts";
 import {
+	asideItem,
 	deliverAnswer,
 	deliverHighlight,
 	dismissItem,
@@ -217,7 +218,7 @@ export async function handleVerifyRequest(req: ApiRequest, ctx: ApiContext): Pro
 	}
 
 	if (req.method === "POST" && req.path === "/v1/status") {
-		return fromOutcome(noteExtensionStatus(body), corsOrigin, () => ({ ok: true }));
+		return fromOutcome(noteExtensionStatus(body, ctx.now?.()), corsOrigin, (reply) => ({ ok: true, commands: reply.commands }));
 	}
 
 	if (req.method === "POST" && req.path === "/v1/highlights") {
@@ -229,10 +230,11 @@ export async function handleVerifyRequest(req: ApiRequest, ctx: ApiContext): Pro
 		);
 	}
 
-	const itemRoute = /^\/v1\/queue\/([A-Za-z0-9_-]+)\/(asked|answer|dismiss)$/.exec(req.path);
+	const itemRoute = /^\/v1\/queue\/([A-Za-z0-9_-]+)\/(asked|answer|dismiss|aside)$/.exec(req.path);
 	if (req.method === "POST" && itemRoute) {
 		const [, id, action] = itemRoute as unknown as [string, string, string];
 		if (action === "asked") return fromOutcome(markAsked(id), corsOrigin, (i) => ({ ok: true, id: i.id, status: i.status }));
+		if (action === "aside") return fromOutcome(asideItem(id, body, ctx.now?.()), corsOrigin, (i) => ({ ok: true, id: i.id, status: i.status }));
 		if (action === "dismiss") return fromOutcome(dismissItem(id), corsOrigin, (i) => ({ ok: true, id: i.id, status: i.status, next: nextQueued(i.id) }));
 		return fromOutcome(
 			receiveAnswer(id, body, ctx.now?.()),

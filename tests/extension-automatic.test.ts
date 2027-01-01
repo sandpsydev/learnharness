@@ -1,199 +1,8 @@
 import assert from "node:assert/strict";
-import { build } from "esbuild";
-import { runInNewContext } from "node:vm";
 import { test } from "node:test";
 import { DEFAULT_CONFIG } from "../extension/config";
-import type { Answer, Config, QueueItem, Reply, Request, SessionState } from "../extension/types";
-
-// Browser API reconstruction only. Every fetch is intercepted, including any
-// accidental external request; no live page or browser is used by this suite.
-const bundle = build({ entryPoints: [new URL("../extension/worker.ts", import.meta.url).pathname], bundle: true, write: false, format: "iife", platform: "browser" });
-const answer: Answer = { text: "Generic completed guidance", references: [{ title: "Generic topic", section: "Management" }], sourceUrl: "https://example.org/fixture" };
-async function fixture(options: { automatic?: boolean; signedOut?: boolean; uncertain?: boolean; returnFails?: boolean; appOffline?: boolean } = {}) {
-  const id = "local-fixture";
-  const base = `chrome-extension://${id}/`;
-  const local: { config: Config; attempt?: unknown } = { config: { ...DEFAULT_CONFIG, token: "private-fixture-token", automatic: options.automatic !== false } };
-  const session: { state?: SessionState } = {};
-  const queue: QueueItem[] = ["a", "b"].map((key) => ({ id: key, chatId: "chat", chatTitle: "Generic lesson", prompt: `Explain the management approach for generic condition ${key}.`, status: "queued", createdAt: "2026-10-30T00:00:00Z" }));
-  const calls: string[] = [];
-  const tabs = new Map([[7, { id: 7, windowId: 1, active: true, url: DEFAULT_CONFIG.expertUrl }]]);
-  const submissions: Array<{ tabId: number; prompt: string; requestId: string; automatic: boolean }> = [];
-  let listeners: Record<string, (...args: any[]) => any> = {};
-  let alarm: unknown;
-  let badge = "";
-  let completed = false;
-  let returnFails = options.returnFails;
-  let appOffline = options.appOffline;
-  let signedOut = options.signedOut;
-  let bound: string | undefined;
-  const navigations: string[] = [];
-  const reports: Array<{ automatic: boolean; paused?: string }> = [];
-  let signInRequired = false;
-  let skipWaits = false, skipped = 0; // A clock that jumps over waits instead of sitting through them.
-  // What the managed tab's page shows about the prompt, and whether it needs injecting first.
-  let probeVerdict: "sent" | "not-sent" | "unknown" | "busy" = "unknown";
-  let needsInjection = false;
-  let injected = 0;
-  const probes: string[] = [];
-  let askFails: string | undefined;
-  let pageDies = 0; // How many lh-ask calls lose their page after the fill started but before Send.
-  const returns: Answer[] = [];
-  const area = (data: object) => ({
-    async setAccessLevel() {},
-    async get(key: string) { return structuredClone({ [key]: (data as Record<string, unknown>)[key] }); },
-    async set(values: object) { Object.assign(data, structuredClone(values)); },
-  });
-  const send = (message: Request, sender: unknown = { id, url: base + "popup.html" }) => new Promise<Reply>((resolve) => listeners.message!(message, sender, resolve));
-  const chrome = {
-    storage: { local: area(local), session: area(session) },
-    runtime: {
-      id, getURL: (file: string) => base + file,
-      onMessage: { addListener(fn: (...args: any[]) => any) { listeners.message = fn; } },
-      onStartup: { addListener(fn: () => void) { listeners.startup = fn; } },
-      onInstalled: { addListener(fn: () => void) { listeners.installed = fn; } },
-    },
-    alarms: {
-      async get() { return alarm; },
-      async create(name: string, settings: unknown) { alarm = { name, settings }; },
-      onAlarm: { addListener(fn: (...args: any[]) => any) { listeners.alarm = fn; } },
-    },
-    action: { async setBadgeText(value: { text: string }) { badge = value.text; }, async setTitle() {} },
-    contextMenus: { removeAll(fn: () => void) { fn(); }, create() {}, onClicked: { addListener() {} } },
-    commands: { onCommand: { addListener() {} } },
-    tabs: {
-      async create() { assert.fail("automatic work opens a window of its own, never a background tab"); },
-      async get(tabId: number) { if (!tabs.has(tabId)) throw new Error("Tab closed"); return tabs.get(tabId); },
-      async query() { assert.fail("automatic work must not choose any existing learner tab"); },
-      async update(tabId: number, value: { url?: string; active?: boolean }) {
-        assert.equal(tabId, 99, "only the managed tab may be navigated");
-        assert.equal(value.active, undefined, "automatic work must not activate a tab");
-        assert.equal(value.url, DEFAULT_CONFIG.expertUrl);
-        navigations.push(value.url!);
-        const tab = tabs.get(tabId)!;
-        tab.url = signInRequired ? "https://www.example.org/login" : value.url!;
-        return tab;
-      },
-      async sendMessage(tabId: number, message: { type: string; prompt: string; requestId: string; automatic: boolean }) {
-        assert.equal(tabId, 99);
-        if (message.type === "lh-probe") {
-          if (needsInjection && !injected) throw new Error("Receiving end does not exist.");
-          probes.push(probeVerdict);
-          if (probeVerdict === "sent") bound = message.requestId; // The page adopts a sent prompt.
-          return { ok: true, verdict: probeVerdict, why: `fixture says ${probeVerdict}` };
-        }
-        if (message.type === "lh-ready") return { ok: true };
-        if (message.type === "lh-returned") { bound = undefined; return { ok: true }; }
-        if (message.type === "lh-collect") {
-          if (bound !== message.requestId) return { ok: false, error: "Binding lost; use manual return, do not resubmit." };
-          if (signedOut) return { ok: false, error: "Sign in to Expert AI yourself." };
-          return { ok: true, ...(completed ? { answer } : {}) };
-        }
-        assert.equal(message.type, "lh-ask");
-        if (pageDies > 0) {
-          pageDies--;
-          const granted = await send({ type: "begin", requestId: message.requestId }, { id, frameId: 0, url: DEFAULT_CONFIG.expertUrl, tab: { id: tabId } });
-          assert.equal(granted.ok, true);
-          throw new Error("The message port closed before a response was received.");
-        }
-        if (askFails) {
-          // The page began filling, then failed before pressing Send, as Chrome did in the background.
-          const granted = await send({ type: "begin", requestId: message.requestId }, { id, frameId: 0, url: DEFAULT_CONFIG.expertUrl, tab: { id: tabId } });
-          assert.equal(granted.ok, true);
-          return { ok: false, submitted: false, untouched: false, error: askFails };
-        }
-        if (signedOut) return { ok: false, submitted: false, untouched: true, error: "Sign in to Expert AI yourself." };
-        const granted = await send({ type: "begin", requestId: message.requestId }, { id, frameId: 0, url: DEFAULT_CONFIG.expertUrl, tab: { id: tabId } });
-        assert.equal(granted.ok, true);
-        // Like the real page, record durably that Send is about to be pressed, then press it.
-        assert.equal((await send({ type: "sending", requestId: message.requestId }, { id, frameId: 0, url: DEFAULT_CONFIG.expertUrl, tab: { id: tabId } })).ok, true);
-        submissions.push({ tabId, prompt: message.prompt, requestId: message.requestId, automatic: message.automatic });
-        bound = message.requestId;
-        if (options.uncertain) throw new Error("Lost submit acknowledgement");
-        return { ok: true, submitted: true };
-      },
-    },
-    scripting: {
-      async executeScript(value: { target: { tabId: number }; files: string[] }) {
-        assert.equal(JSON.stringify(value), JSON.stringify({ target: { tabId: 99, frameIds: [0] }, files: ["content.js"] }));
-        injected++;
-      },
-    },
-    windows: {
-      async create(value: { url: string; focused: boolean; type: string }) {
-        assert.equal(value.focused, false, "automatic work must not take focus");
-        assert.equal(value.type, "normal");
-        const tab = { id: 99, windowId: 2, active: true, url: value.url };
-        tabs.set(99, tab); return { id: 2, focused: false, state: "normal", tabs: [tab] };
-      },
-      async get() { return { id: 2, focused: false, state: "normal" }; },
-      async getLastFocused() { assert.fail("automatic runs must not consult learner focus"); },
-      async update() { assert.fail("automatic runs must not focus any window"); },
-    },
-  };
-  async function boot() {
-    listeners = {};
-    runInNewContext((await bundle).outputFiles[0]!.text, {
-      chrome, URL, AbortSignal, crypto, console,
-      Date: class extends Date { static now() { return Date.now() + skipped; } },
-      setTimeout: (callback: () => void, ms: number) => { if (!skipWaits) return setTimeout(callback, ms); skipped += ms; return setImmediate(callback); },
-      fetch: async (url: string, init: RequestInit) => {
-        assert.ok(url.startsWith("http://127.0.0.1:47615/v1/"), "all fetches must target the paired loopback API");
-        assert.equal(new Headers(init.headers).get("Authorization"), "Bearer private-fixture-token");
-        const path = url.split("/v1/")[1]!;
-        calls.push(path);
-        if (appOffline) throw new Error("App not running yet");
-        if (path === "ping") return Response.json({ ok: true, app: "learnharness", apiVersion: 1, authenticated: true });
-        if (path === "queue") return Response.json({ ok: true, items: queue });
-        if (path === "status") { reports.push(JSON.parse(String(init.body))); return Response.json({ ok: true }); }
-        const key = path.split("/")[1];
-        if (path.endsWith("/asked")) queue.find((q) => q.id === key)!.status = "asked";
-        if (path.endsWith("/answer")) {
-          if (returnFails) throw new Error("Local app offline");
-          returns.push(JSON.parse(String(init.body)));
-          queue.splice(queue.findIndex((q) => q.id === key), 1);
-          return Response.json({ ok: true, next: queue.find((q) => q.status === "queued") ?? null });
-        }
-        return Response.json({ ok: true });
-      },
-    });
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  async function until(check: () => boolean) {
-    for (let attempt = 0; attempt < 100; attempt++) {
-      if (check()) return;
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
-    assert.fail(`fixture did not settle: ${JSON.stringify(session.state)}`);
-  }
-  await boot();
-  return {
-    session, local, queue, calls, submissions, returns, tabs, boot, until, send,
-    tick: () => listeners.alarm!({ name: "expert-ai-queue" }),
-    ready: () => { completed = true; },
-    badge: () => badge,
-    alarm: () => alarm,
-    signIn: () => { signedOut = false; },
-    fixReturn: () => { returnFails = false; },
-    startApp: () => { appOffline = false; },
-    loseBinding: () => { bound = undefined; },
-    navigations, reports,
-    /** The managed page drifted to a sign-in address, as after an expired session. */
-    drift: (needed: boolean) => { signInRequired = needed; tabs.get(99)!.url = "https://www.example.org/login"; },
-    expire: () => { skipWaits = true; },
-    probes, injected: () => injected,
-    probeSays: (verdict: typeof probeVerdict) => { probeVerdict = verdict; },
-    needInjection: () => { needsInjection = true; },
-    pageFails: (error: string | undefined) => { askFails = error; },
-    pageDiesBeforeSend: (times: number) => { pageDies = times; },
-    /** The state an extension reload leaves: local storage keeps the guard, session storage is gone. */
-    leftBehind: (phase: "starting" | "manual" | "uncertain" | "asked", cause?: string, send?: { tracked?: boolean; marked?: boolean }) => {
-      tabs.set(99, { id: 99, windowId: 2, active: true, url: DEFAULT_CONFIG.expertUrl });
-      local.attempt = { item: queue[0], requestId: "old-request", tabId: 99, automatic: true, startedAt: Date.now() - 600_000, phase, ...(cause ? { cause } : {}), ...(send?.tracked ? { sendTracked: true } : {}) };
-      if (send?.marked) (local as Record<string, unknown>).sendMark = { requestId: "old-request", state: "pressing" };
-      session.state = undefined;
-    },
-  };
-}
+import type { SessionState } from "../extension/types";
+import { answer, fixture } from "./fixtures/extension-harness";
 
 test("alarm discovers queue with popup closed; sleeping worker resumes automatic return and processes one at a time", async () => {
   const h = await fixture();
@@ -215,18 +24,21 @@ test("alarm discovers queue with popup closed; sleeping worker resumes automatic
   await h.until(() => !h.session.state?.active);
   assert.deepEqual(h.returns, [answer]);
   assert.equal(h.submissions.length, 1, "return never resubmits");
+  h.tick(); await new Promise((r) => setImmediate(r));
+  assert.equal(h.submissions.length, 1, "the next question waits out the gap after the last answer");
+  h.advance(5 * 60_000 + 1);
   h.tick();
   await h.until(() => h.session.state?.active?.item.id === "b" && h.session.state.active.phase === "asked");
   assert.equal(h.submissions.length, 2);
   assert.equal(h.submissions[1]!.tabId, 99, "reuses only extension-managed tab");
 });
 
-test("signed-out automatic run pauses with badge, remains queued, and resumes only after settings save", async () => {
+test("a signed-out page stops new questions, is rechecked quietly, and resumes by itself once the page works", async () => {
   const h = await fixture({ signedOut: true });
   h.tick();
-  await h.until(() => Boolean(h.session.state?.automaticPaused));
+  await h.until(() => h.health().stop?.kind === "signed-out");
   assert.equal(h.badge(), "!");
-  assert.match(h.session.state!.notice!, /Automatic Expert AI paused.*Sign in/);
+  assert.match(h.session.state!.notice!, /stopped.*Sign in/i);
   assert.equal(h.session.state!.active, undefined);
   assert.equal(h.queue[0]!.status, "queued");
   assert.equal(h.submissions.length, 0);
@@ -234,10 +46,14 @@ test("signed-out automatic run pauses with badge, remains queued, and resumes on
   const calls = work();
   h.signIn(); h.tick();
   await new Promise((r) => setImmediate(r));
-  assert.equal(work(), calls, "pause does not repeatedly try the page");
-  assert.equal((await h.send({ type: "save-config", config: h.local.config })).ok, true);
+  assert.equal(work(), calls, "the page is left alone until the next quiet check");
+  h.advance(10 * 60_000 + 1); // the first recheck is ten minutes later
+  h.tick();
   await h.until(() => h.session.state?.active?.phase === "asked");
-  assert.equal(h.submissions.length, 1);
+  assert.equal(h.submissions.length, 1, "it went on by itself, no click needed");
+  assert.equal(h.health().stop, undefined);
+  assert.equal(h.session.state!.automaticPaused, undefined);
+  assert.equal(h.badge(), "•");
 });
 
 test("off switch blocks discovery and return; enabling resumes without resubmission", async () => {
@@ -255,84 +71,139 @@ test("off switch blocks discovery and return; enabling resumes without resubmiss
   assert.equal(h.submissions.length, 1);
 });
 
-test("uncertain automatic submission is never retried, even after worker restart and resume", async () => {
+test("an uncertain submission is set aside for the learner, never asked twice, and the next question goes on", async () => {
   const h = await fixture({ uncertain: true });
-  h.tick(); await h.until(() => Boolean(h.session.state?.automaticPaused));
-  assert.equal(h.session.state!.active!.phase, "uncertain");
-  assert.equal(h.queue[0]!.status, "queued");
+  h.tick(); await h.until(() => h.asides.length === 1);
+  assert.equal(h.asides[0]!.id, "a");
+  assert.equal(h.asides[0]!.kind, "uncertain");
+  assert.match(h.asides[0]!.reason, /may have been sent/);
+  assert.equal(h.session.state!.active, undefined, "it does not block the queue");
+  assert.equal(h.session.state!.automaticPaused, undefined, "and it is not a stop");
   await h.boot();
-  await h.send({ type: "save-config", config: h.local.config });
-  await h.until(() => Boolean(h.session.state?.automaticPaused));
-  h.tick(); await new Promise((r) => setImmediate(r));
-  assert.equal(h.submissions.length, 1);
+  h.advance(5 * 60_000 + 1);
+  h.tick(); await h.until(() => h.asides.length === 2);
+  assert.deepEqual(h.submissions.map((s) => s.prompt.at(-12)), ["condition a.", "condition b."].map((t) => t.at(-12)));
+  assert.equal(h.submissions.length, 2, "a and b were each sent once");
+  h.advance(5 * 60_000 + 1); h.tick(); await new Promise((r) => setImmediate(r));
+  assert.equal(h.submissions.length, 2, "nothing is asked a second time");
 });
 
-test("automatic return failure retains answer and sources across worker sleep for safe delivery retry", async () => {
+test("a set-aside question stays set aside even when the app could not be told, and is told later", async () => {
+  const h = await fixture({ uncertain: true });
+  h.appRefusesAside(true);
+  h.tick(); await h.until(() => h.health().aside?.a);
+  assert.equal(h.health().aside.a.told, undefined);
+  await h.boot();
+  h.advance(5 * 60_000 + 1);
+  h.tick(); await h.until(() => h.submissions.length === 2);
+  assert.equal(h.submissions.filter((s) => s.prompt.endsWith("condition a.")).length, 1, "a is never chosen again while the app still lists it as queued");
+  h.appRefusesAside(false);
+  h.advance(60_000); h.tick();
+  await h.until(() => h.asides.some((x) => x.id === "a"));
+  assert.equal(h.health().aside.a.told, true);
+});
+
+test("an answer the app cannot take yet is kept and sent again later, without stopping", async () => {
   const h = await fixture({ returnFails: true });
   h.tick(); await h.until(() => h.session.state?.active?.phase === "asked");
-  h.ready(); h.tick(); await h.until(() => Boolean(h.session.state?.automaticPaused));
+  h.ready(); h.tick(); await h.until(() => h.session.state?.recovery?.kind === "answer");
   assert.deepEqual(h.session.state!.recovery, { kind: "answer", answer });
+  assert.equal(h.session.state!.automaticPaused, undefined, "an app that restarted is not a reason to stop");
   h.fixReturn(); await h.boot();
-  await h.send({ type: "save-config", config: h.local.config });
+  h.tick();
   await h.until(() => h.returns.length === 1 && !h.session.state?.active);
   assert.equal(h.submissions.length, 1);
   assert.deepEqual(h.returns, [answer]);
 });
 
-test("lost page binding and interrupted starting state pause rather than submit again", async () => {
-  for (const starting of [false, true]) {
-    const h = await fixture();
-    h.tick(); await h.until(() => h.session.state?.active?.phase === "asked");
-    if (starting) h.session.state!.active!.phase = "starting";
-    else h.loseBinding();
-    await h.boot(); h.tick();
-    await h.until(() => Boolean(h.session.state?.automaticPaused));
-    assert.equal(h.submissions.length, 1);
-    assert.match(h.session.state!.notice!, /manual|uncertain/);
-  }
+test("a question whose window cannot prove what happened is set aside, not sent again", async () => {
+  const h = await fixture();
+  h.tick(); await h.until(() => h.session.state?.active?.phase === "asked");
+  h.session.state!.active!.phase = "starting";
+  await h.boot(); h.tick();
+  await h.until(() => h.asides.length === 1);
+  assert.equal(h.submissions.length, 1);
+  assert.match(h.asides[0]!.reason, /could not prove/);
 });
 
-test("automatic mode screens queue prompts again and never fills identifier-bearing text", async () => {
+test("an answer that never shows up is waited for, then the question is set aside and the queue goes on", async () => {
+  const h = await fixture();
+  h.tick(); await h.until(() => h.session.state?.active?.phase === "asked");
+  h.loseBinding();
+  await h.boot(); h.tick(); await new Promise((r) => setTimeout(r, 20));
+  assert.equal(h.asides.length, 0, "still waiting");
+  assert.equal(h.session.state!.automaticPaused, undefined);
+  h.advance(30 * 60_000 + 1); h.tick();
+  await h.until(() => h.asides.length === 1);
+  assert.equal(h.asides[0]!.kind, "no-answer");
+  assert.equal(h.submissions.length, 1);
+  h.advance(5 * 60_000 + 1); h.tick();
+  await h.until(() => h.submissions.length === 2);
+  assert.ok(h.submissions[1]!.prompt.endsWith("condition b."));
+});
+
+test("automatic mode screens queue prompts again and never fills identifier-bearing text, setting only that question aside", async () => {
   const h = await fixture();
   h.queue[0]!.prompt = "Manage patient HN 123456789 with fever";
-  h.tick(); await h.until(() => Boolean(h.session.state?.automaticPaused));
+  h.tick(); await h.until(() => h.asides.length === 1);
   assert.equal(h.submissions.length, 0);
   assert.equal(h.tabs.has(99), false);
-  assert.match(h.session.state!.notice!, /identifier check/);
+  assert.equal(h.asides[0]!.kind, "prompt");
+  assert.equal(h.session.state!.automaticPaused, undefined, "one bad question does not stop the others");
+  h.advance(5 * 60_000 + 1); h.tick();
+  await h.until(() => h.submissions.length === 1);
+  assert.ok(h.submissions[0]!.prompt.endsWith("condition b."));
 });
 
-
-test("a browser restart that clears session storage preserves the no-resubmit guard", async () => {
+test("a browser restart that clears session storage keeps set-aside questions set aside", async () => {
   const h = await fixture({ uncertain: true });
-  h.tick(); await h.until(() => Boolean(h.session.state?.automaticPaused));
+  h.tick(); await h.until(() => h.asides.length === 1);
   h.session.state = undefined; // Chrome clears storage.session on browser restart.
-  await h.boot(); h.tick();
-  await h.until(() => Boolean(h.session.state?.automaticPaused));
-  const restored = await h.send({ type: "state" });
-  assert.equal(restored.ok, true);
-  const state = (restored as { ok: true; data: SessionState }).data;
-  assert.equal(state.active!.phase, "uncertain");
-  assert.match(state.automaticPaused!, /could not prove whether it was sent.*did not confirm submission/s, "the first reason survives the restart");
-  await h.send({ type: "save-config", config: h.local.config });
-  await h.until(() => Boolean(h.session.state?.automaticPaused));
-  assert.match(h.session.state!.automaticPaused!, /did not confirm submission/, "saving settings does not replace the first reason with a generic one");
-  assert.equal(h.submissions.length, 1);
+  await h.boot();
+  h.advance(5 * 60_000 + 1); h.tick();
+  await h.until(() => h.asides.length === 2);
+  assert.equal(h.submissions.filter((s) => s.prompt.endsWith("condition a.")).length, 1, "the durable record keeps it from being asked again");
 });
 
-test("a fill that never reaches Send stops cleanly with its specific reason and leaves nothing to release", async () => {
+test("a page that fails before Send is retried after spaced waits; when the next question fails too, the page is called changed and nothing is set aside", async () => {
   const h = await fixture();
-  h.pageFails("Expert AI did not show the expected fresh conversation or submit control. (The Expert AI page is hidden from the browser.)");
-  h.tick(); await h.until(() => Boolean(h.session.state?.automaticPaused));
+  h.pageFails("Expert AI did not show the expected fresh conversation or submit control.");
+  h.tick(); await h.until(() => h.health().tries?.a === 1);
   assert.equal(h.session.state!.active, undefined, "no stuck binding for the learner to release");
   assert.equal(h.local.attempt, null, "the durable guard is cleared because nothing was sent");
   assert.equal(h.queue[0]!.status, "queued");
-  assert.match(h.session.state!.automaticPaused!, /filled in but never submitted.*hidden/s);
+  assert.equal(h.session.state!.automaticPaused, undefined, "a hiccup is not a stop");
+  assert.match(h.session.state!.notice!, /filled in but never submitted/);
   assert.equal(h.calls.some((c) => c.endsWith("/asked")), false);
-  // Once the page can send, saving settings is all it takes.
+  const retryNow = async (waitMs: number, expectTries: number) => {
+    h.tick(); await new Promise((r) => setImmediate(r));
+    assert.equal(h.health().tries?.a, expectTries, "it waits for the spaced time before trying again");
+    h.advance(waitMs + 1); h.tick();
+  };
+  await retryNow(2 * 60_000, 1);
+  await h.until(() => h.health().tries?.a === 2);
+  await retryNow(5 * 60_000, 2);
+  await h.until(() => h.health().tries?.a === 3);
+  await retryNow(15 * 60_000, 3);
+  await h.until(() => h.health().suspect?.id === "a");
+  assert.equal(h.health().stop, undefined, "one question failing is not yet a verdict on the page");
+  await retryNow(2 * 60_000, 4); // the next question gets one go
+  await h.until(() => Boolean(h.health().stop));
+  assert.equal(h.health().stop.kind, "layout", "two questions failing the same way mean the page is not what it was");
+  assert.equal(h.submissions.length, 0);
+  assert.equal(h.asides.length, 0, "no question is set aside for a page that stopped working");
+  assert.deepEqual(h.queue.map((q) => q.status), ["queued", "queued"]);
+});
+
+test("once the page works again after a failure, the question goes out", async () => {
+  const h = await fixture();
+  h.pageFails("Expert AI did not show the expected fresh conversation or submit control.");
+  h.tick(); await h.until(() => h.health().tries?.a === 1);
   h.pageFails(undefined);
-  await h.send({ type: "save-config", config: h.local.config });
+  h.advance(2 * 60_000 + 1); h.tick();
   await h.until(() => h.session.state?.active?.phase === "asked");
   assert.equal(h.submissions.length, 1);
+  assert.equal(h.health().tries?.a, undefined);
 });
 
 test("after a reload, an attempt the page proves was never sent goes back to the queue and is asked again", async () => {
@@ -366,32 +237,31 @@ test("after a reload, an attempt the page proves was sent is collected and retur
   }
 });
 
-test("when the tab cannot prove it, the pause names what went wrong first and survives saving settings", async () => {
+test("when the tab cannot prove it, the question is set aside with what went wrong first, and settings do not bring it back", async () => {
   const h = await fixture();
   h.leftBehind("manual", "Switch Expert AI to Standard, then retry.");
   h.probeSays("unknown");
   await h.boot();
-  h.tick(); await h.until(() => Boolean(h.session.state?.automaticPaused));
-  assert.match(h.session.state!.automaticPaused!, /fixture says unknown.*Switch Expert AI to Standard/s);
-  assert.equal(h.session.state!.active!.phase, "uncertain", "after a restart nothing is assumed");
+  h.tick(); await h.until(() => h.asides.length === 1);
+  assert.match(h.asides[0]!.reason, /fixture says unknown.*Switch Expert AI to Standard/s);
+  assert.equal(h.session.state!.active, undefined, "nothing is left blocking the queue");
   assert.equal(h.submissions.length, 0);
   await h.send({ type: "save-config", config: h.local.config });
-  await h.until(() => Boolean(h.session.state?.automaticPaused));
-  assert.match(h.session.state!.automaticPaused!, /Switch Expert AI to Standard/);
-  assert.match(h.session.state!.notice!, /Automatic Expert AI paused.*Switch Expert AI to Standard/s);
-  assert.equal(h.submissions.length, 0);
+  await h.until(() => h.session.state?.active?.phase === "asked");
+  assert.ok(h.submissions[0]!.prompt.endsWith("condition b."), "the next question goes, the set-aside one does not");
+  assert.equal(h.submissions.length, 1);
 });
 
 test("a missing or foreign tab is never trusted, and a tab without the script is injected then inspected", async () => {
   const closed = await fixture();
   closed.leftBehind("uncertain", "x"); closed.tabs.delete(99);
-  await closed.boot(); closed.tick(); await closed.until(() => Boolean(closed.session.state?.automaticPaused));
-  assert.match(closed.session.state!.automaticPaused!, /tab was closed/);
+  await closed.boot(); closed.tick(); await closed.until(() => closed.asides.length === 1);
+  assert.match(closed.asides[0]!.reason, /tab was closed/);
   assert.equal(closed.submissions.length, 0);
   const foreign = await fixture();
   foreign.leftBehind("uncertain", "x"); foreign.tabs.get(99)!.url = "https://example.org/";
-  await foreign.boot(); foreign.tick(); await foreign.until(() => Boolean(foreign.session.state?.automaticPaused));
-  assert.match(foreign.session.state!.automaticPaused!, /no longer on Expert AI/);
+  await foreign.boot(); foreign.tick(); await foreign.until(() => foreign.asides.length === 1);
+  assert.match(foreign.asides[0]!.reason, /no longer on Expert AI/);
   const loaded = await fixture();
   loaded.leftBehind("manual", "x"); loaded.needInjection(); loaded.probeSays("not-sent");
   await loaded.boot(); loaded.tick();
@@ -421,17 +291,18 @@ test("manual Copy prompt takes over the current question until return or release
 });
 
 
-test("completion timeout pauses with the current question intact and never resubmits", async () => {
+test("a question with no finished answer in time is set aside with it left intact, and is never resubmitted", async () => {
   const h = await fixture();
   h.tick(); await h.until(() => h.session.state?.active?.phase === "asked");
-  h.session.state!.active!.startedAt = Date.now() - 121_000;
-  h.tick(); await h.until(() => Boolean(h.session.state?.automaticPaused));
-  assert.equal(h.session.state!.active!.phase, "asked");
-  assert.match(h.session.state!.notice!, /Completion was not detected/);
   h.tick(); await new Promise((r) => setImmediate(r));
+  assert.equal(h.asides.length, 0, "a slow answer is simply waited for");
+  assert.equal(h.session.state!.automaticPaused, undefined);
+  h.advance(30 * 60_000 + 1);
+  h.tick(); await h.until(() => h.asides.length === 1);
+  assert.equal(h.asides[0]!.kind, "no-answer");
+  assert.equal(h.session.state!.active, undefined);
   assert.equal(h.submissions.length, 1);
 });
-
 
 test("starting the app after Chrome requires no popup click to discover its queue", async () => {
   const h = await fixture({ appOffline: true });
@@ -483,16 +354,17 @@ test("a late Send marker from the cut-off attempt is refused once the question w
   assert.equal(h.submissions.length, 1);
 });
 
-test("an interruption after the Send marker still pauses as uncertain and never asks again", async () => {
+test("an interruption after the Send marker is set aside as uncertain and never asked again", async () => {
   for (const phase of ["starting", "uncertain"] as const) {
     const h = await fixture();
     h.leftBehind(phase, "The tab did not confirm submission.", { tracked: true, marked: true });
     h.probeSays("unknown");
     await h.boot();
     h.tick();
-    await h.until(() => Boolean(h.session.state?.automaticPaused));
-    assert.match(h.session.state!.automaticPaused!, /uncertain.*could not prove whether it was sent/s);
-    assert.equal(h.session.state!.active!.phase, "uncertain");
+    await h.until(() => h.asides.length === 1);
+    assert.equal(h.asides[0]!.kind, "uncertain");
+    assert.match(h.asides[0]!.reason, /could not prove/);
+    assert.equal(h.session.state!.automaticPaused, undefined);
     assert.equal(h.submissions.length, 0);
     assert.deepEqual(h.probes, ["unknown"], "with the marker the page is asked for evidence, as before");
   }
@@ -504,7 +376,7 @@ test("an attempt saved by a version without the Send marker is not assumed unsen
   h.probeSays("unknown");
   await h.boot();
   h.tick();
-  await h.until(() => Boolean(h.session.state?.automaticPaused));
+  await h.until(() => h.asides.length === 1);
   assert.equal(h.submissions.length, 0);
 });
 
@@ -523,20 +395,21 @@ test("a page reloaded or redirected before Send is retried once by itself", asyn
   assert.deepEqual((h.local as unknown as { interruptions: object }).interruptions, {});
 });
 
-test("the same question cut off before Send twice pauses with a specific message and does not loop", async () => {
+test("the same question cut off before Send twice is retried after a wait, not in a loop and not as a stop", async () => {
   const h = await fixture();
   h.pageDiesBeforeSend(2);
   h.tick();
-  await h.until(() => Boolean(h.session.state?.automaticPaused));
-  assert.match(h.session.state!.automaticPaused!, /Nothing was sent.*second time in a row.*stopped responding or reloaded/s);
+  await h.until(() => h.health().tries?.a === 1);
+  assert.equal(h.session.state!.automaticPaused, undefined);
+  assert.match(h.session.state!.notice!, /Nothing was sent.*second time in a row.*stopped responding or reloaded/s);
   assert.equal(h.session.state!.active, undefined, "nothing to release");
   assert.equal(h.local.attempt, null);
   assert.equal(h.queue[0]!.status, "queued");
   assert.equal(h.submissions.length, 0);
   h.tick(); await new Promise((r) => setImmediate(r));
-  assert.equal(h.submissions.length, 0, "paused means no further attempts");
-  // Saving settings is the owner's go-ahead and resets the budget.
-  await h.send({ type: "save-config", config: h.local.config });
+  assert.equal(h.submissions.length, 0, "it waits before trying again");
+  h.advance(2 * 60_000 + 1);
+  h.tick();
   await h.until(() => h.session.state?.active?.phase === "asked");
   assert.equal(h.submissions.length, 1);
 });
@@ -552,6 +425,7 @@ async function answeredOnce(h: Awaited<ReturnType<typeof fixture>>) {
 test("a managed window that drifted to a sign-in page is taken back to Expert AI, so signing in anywhere is enough", async () => {
   const h = await fixture();
   await answeredOnce(h);
+  h.advance(5 * 60_000 + 1);
   h.drift(false); // The learner has already signed in, in a tab of their own.
   h.tick();
   await h.until(() => h.submissions.length === 2 || Boolean(h.session.state?.automaticPaused));
@@ -564,7 +438,11 @@ test("a paused extension keeps telling the app that it stopped and why, without 
   const h = await fixture({ signedOut: true });
   h.tick();
   await h.until(() => h.reports.some((r) => r.paused));
-  assert.match(h.reports.at(-1)!.paused!, /Sign in/);
+  assert.match(h.reports.at(-1)!.paused!, /asking for a sign-in/);
+  assert.match(String(h.reports.at(-1)!.detail), /Nothing was sent to Expert AI/);
+  assert.equal(h.reports.at(-1)!.state, "stopped");
+  assert.equal(h.reports.at(-1)!.kind, "signed-out");
+  assert.match(String(h.reports.at(-1)!.action), /fresh sign-in page.*Sign in there.*never signs in/s);
   const told = h.reports.length, asked = h.calls.filter((c) => c === "queue").length;
   h.tick();
   await h.until(() => h.reports.length > told);
@@ -576,7 +454,7 @@ test("switched off, it says so; an app without this call is no problem", async (
   const h = await fixture({ automatic: false });
   h.tick();
   await h.until(() => h.reports.length > 0);
-  assert.deepEqual(h.reports.at(-1), { automatic: false });
+  assert.deepEqual(h.reports.at(-1), { automatic: false, askedToday: 0, dailyCap: 20, asideCount: 0 });
   assert.equal(h.calls.includes("queue"), false);
 });
 
@@ -593,10 +471,12 @@ test("Resume in the popup clears the pause and asks again, no settings form need
 test("still signed out after being taken back: it pauses and says so, and asks nothing", async () => {
   const h = await fixture();
   await answeredOnce(h);
+  h.advance(5 * 60_000 + 1);
   h.drift(true);
   h.expire(); // skip the 30-second wait for the page to come back
   h.tick();
   await h.until(() => Boolean(h.session.state?.automaticPaused));
+  assert.equal(h.health().stop.kind, "signed-out");
   assert.match(h.session.state!.automaticPaused!, /sign-in/);
   assert.equal(h.submissions.length, 1);
   assert.equal(h.queue[0]!.status, "queued");

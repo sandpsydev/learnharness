@@ -103,15 +103,16 @@ describe("VerifyStore", () => {
 // ─── the teacher's tools ─────────────────────────────────────────────────────
 
 describe("verify_queue (the teacher's Expert AI queue)", () => {
-	it("queues self-contained questions with the provisional claim and reminds the teacher what to do", async () => {
+	it("queues self-contained questions with the claim and reminds the teacher that nothing waits for the answer", async () => {
 		const chatId = newChat();
 		const { verify_queue } = verifyTools(toolCtx(chatId));
 		const out = await run(verify_queue, { questions: [{ prompt: GOOD_PROMPT, claim: "Add an MRA at EF ≤ 35%." }] });
 		const d = out.details as { queued: Array<{ id: string; claim?: string }>; reminder: string; queue: unknown[] };
 		assert.equal(d.queued.length, 1);
 		assert.equal(d.queued[0]?.claim, "Add an MRA at EF ≤ 35%.");
-		assert.match(d.reminder, /provisional/);
-		assert.match(d.reminder, /nothing waits/);
+		assert.match(d.reminder, /nothing depends on it/);
+		assert.doesNotMatch(d.reminder, /provisional/);
+		assert.match(d.reminder, /nothing waits/i);
 		assert.equal(verifyStore.listItems({ chatId }).length, 1);
 	});
 
@@ -192,7 +193,7 @@ describe("teacher wiring", () => {
 
 	it("the teacher's prompt routes by question type and carries the rules the tools cannot enforce", () => {
 		const prompt = composeInstructions("teacher");
-		for (const needle of ["UpToDate Expert AI", "verify_queue", "evidence_sources", "pubmed_search", "provisional", "self-contained", "Never put a name", "Web search is off"]) {
+		for (const needle of ["UpToDate Expert AI", "verify_queue", "evidence_sources", "pubmed_search", "Check before you teach", "self-contained", "Never put a name", "Web search is off"]) {
 			assert.ok(prompt.includes(needle), `teacher prompt mentions ${needle}`);
 		}
 		// The merged prompt rules: no third-person pronouns for the learner; a

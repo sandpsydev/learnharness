@@ -104,6 +104,53 @@ describe("medical prompt amendment", () => {
 		assert.equal(composeInstructions("prober").includes("# Faster, deeper"), false);
 		assert.equal(composeInstructions("practice").includes("# Faster, deeper"), false);
 	});
+
+	it("management is core, framed first, and taught along one patient's course", () => {
+		const teacher = composeInstructions("teacher");
+		for (const text of [
+			"**A disease lesson covers the whole disease as one story**",
+			"**Management is always To build**, however the learner words the topic",
+			"A topic's wording sets emphasis, never permission to drop a must-know",
+			"**The frame comes first, in the first teaching message, before the mechanism**",
+			"Before any drug, trigger or cutoff",
+			"disease-specific treatment or supportive care, the natural course, what you are trying to prevent, the few situations that change the plan",
+			"Mechanism and organs then hang on it",
+			"A cutoff arrives at the decision it serves, a drug at the problem it solves. Before naming a treatment, say what must be ruled out first and how",
+			"Tables summarise after the explanation, never replace it",
+			"**Then follow patients as a student would on rounds**",
+			"the one who goes home, and the one who is admitted",
+			"what is checked each day and how often, what would change the plan and to what, when to call a senior or refer, what lets them go home, what to tell the family, follow-up",
+			"what to send, how to read each result, what each abnormal one makes you do), taught under its own heading",
+			"An approach-to-symptom topic gets the same shape for its first moves and disposition",
+			"the learner could now look after this patient on the ward and explain why",
+			"A list of facts or tables without the thread between them fails the audit",
+			"Management of a disease comes before mechanism depth, rare mimics and number lists",
+			"every management fact at the decision it serves",
+			"Teach as a specialist mentoring a new student at the bedside, saying how you think",
+		]) assert.ok(teacher.includes(text), text);
+	});
+
+	it("management claims are checked before they are taught; nothing is marked provisional or left pending", () => {
+		for (const kind of ["teacher", "practice"] as const) {
+			const prompt = composeInstructions(kind);
+			assert.ok(prompt.includes("If no source confirms a claim, leave it out and say you could not confirm it"), kind);
+			assert.equal(/awaiting UpToDate|provisional/i.test(prompt), false, `${kind}: no provisional wording`);
+		}
+		const teacher = composeInstructions("teacher");
+		for (const text of [
+			"**Check before you teach.**",
+			"Start the checks at planning so they are back before the management step; meanwhile teach another part and return",
+			"leave it out and tell the learner you could not confirm it",
+			"Say nothing about an Expert AI question that is queued, not yet answered or not connected",
+			"Never teach a claim and patch it later",
+			"nothing depends on it",
+			"### When an Expert AI answer arrives",
+			"**A correction is always relevant.**",
+			"planning is the natural moment for verification, so start every management check the lesson will need now",
+		]) assert.ok(teacher.includes(text), text);
+		assert.equal(teacher.includes("unverified, provisional"), false);
+		assert.equal(teacher.includes("is taught as *unverified*"), false);
+	});
 });
 
 describe("test-out button and phrase", () => {

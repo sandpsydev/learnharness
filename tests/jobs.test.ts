@@ -1534,7 +1534,7 @@ describe("prompt composition", () => {
 		// the cycle doctrine (28-predictions.md) — teacher-only
 		assert.ok(teacher.includes("pre-test → teach → check"), "the cycle line is in");
 		assert.ok(teacher.includes('The pre-test (`type: "predict"`)'), "the pre-test role section is in");
-		assert.ok(teacher.includes("Skip it when"), "the skip rule is in");
+		assert.ok(teacher.includes("If the graph or the probe shows it is held, skip it"), "the skip rule is in");
 		assert.ok(teacher.includes('The check (`type: "check"`)'), "the check role section is in");
 		// the craft + thinking channels (shared/20-question-tools.md) — BOTH agents
 		const prober = composeInstructions("prober");
@@ -1596,10 +1596,10 @@ describe("prompt composition", () => {
 		// fragments, and holds the two large ones at named limits just above their
 		// size on that date (practice/10-doctrine.md 17,307; teacher/60-medical-edge.md
 		// 11,656) until they are split or the owner raises them. 60-medical-edge.md raised
-		// to 15,000 on 2026-12-19 with the retention rules (see above).
+		// to 15,000 on 2026-12-19 with the retention rules (see above), and to 15,600 on 2027-01-02 with the whole-disease and management-picture rules.
 		const OVER_8K: Record<string, number> = {
 			"practice/10-doctrine.md": 18_000,
-			"teacher/60-medical-edge.md": 15_000,
+			"teacher/60-medical-edge.md": 15_600,
 		};
 		const fragments = (fs.readdirSync("src/agent/prompts", { recursive: true }) as string[])
 			.map((f) => f.split(path.sep).join("/"))

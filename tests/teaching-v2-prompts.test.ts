@@ -99,15 +99,26 @@ describe("teaching v2 prompt rules", () => {
 		assert.ok(teacher.includes("A pre-test is one question in its own turn"));
 	});
 
-	it("the pre-test is multi-answer, covers the must-know points, and its note lists every correct option", () => {
-		for (const text of ["`multiSelect: true`", "MUST-KNOW points", "never good-to-know detail", "one line per correct option", "labelled \"Pre-test\"", "Open the lesson's first To-build step with a pre-test"]) {
+	it("the pre-test checks the prerequisite of the next message: graph first, probe once, one short question, skipped when held, never recall", () => {
+		for (const text of [
+			"Three things stay separate",
+			"The **graph** (`find`, `list_sessions`, `list_propositions`) shows what the learner already knows; read it first",
+			"The **probe** measured their base knowledge of the topic once, at the start, and is not repeated",
+			"checks the prerequisites of the one teaching message coming next",
+			"If the graph or the probe shows it is held, skip it",
+			"If the graph has no sign of it, ask first; if the answer shows it is missing, teach that prerequisite first",
+			"Never a recall question about an earlier lesson",
+			"one line per correct option",
+			"labelled \"Pre-test\"",
+			"A step gets a pre-test only when its message rests on a prerequisite the graph and probe do not show the learner holds",
+		]) {
 			assert.ok(teacher.includes(text), text);
 		}
 		assert.equal(/prediction/i.test(teacher.replace("28-predictions.md", "")), false, "the learner-facing word is retired from the teacher's prompt (the fragment's file name stays)");
 	});
 
 	it("Expert AI is for a must-know or good-to-know management or work-up point, a middle ground; treatment stops at the approach and why", () => {
-		for (const text of ["a current-guidance check would help a **must-know or good-to-know** management or work-up point", "you need not be unsure first", "Early in a lesson, queue its main management question (for an approach to a symptom, the first work-up)", "Never for regimens, doses or trial data", "about one to three in all", "the app queues at most two per learner message", "no regimens or doses", "not regimens or doses", "only when the learner asks, and never test one", "Good-to-know is Optional deeper", "even when a probe question touched it"]) {
+		for (const text of ["a current-guidance check would help a **must-know or good-to-know** management or work-up point", "you need not be unsure first", "At planning time, queue its main management question (for an approach to a symptom, the first work-up)", "Never for regimens, doses or trial data", "about one to three in all", "the app queues at most two per learner message", "no regimens or doses", "not regimens or doses", "only when the learner asks, and never test one", "Good-to-know is Optional deeper", "even when a probe question touched it"]) {
 			assert.ok(teacher.includes(text), text);
 		}
 		assert.equal(teacher.includes("up front, when you plan"), false, "no more writing the lesson's questions up front for every lesson");

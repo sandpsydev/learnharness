@@ -442,7 +442,7 @@ test("a paused extension keeps telling the app that it stopped and why, without 
   assert.match(String(h.reports.at(-1)!.detail), /Nothing was sent to Expert AI/);
   assert.equal(h.reports.at(-1)!.state, "stopped");
   assert.equal(h.reports.at(-1)!.kind, "signed-out");
-  assert.match(String(h.reports.at(-1)!.action), /Sign in to Expert AI.*never signs in/s);
+  assert.match(String(h.reports.at(-1)!.action), /fresh sign-in page.*Sign in there.*never signs in/s);
   const told = h.reports.length, asked = h.calls.filter((c) => c === "queue").length;
   h.tick();
   await h.until(() => h.reports.length > told);

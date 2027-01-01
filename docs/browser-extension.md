@@ -13,7 +13,10 @@ was also checked live in the owner's Chrome on the Mac, as far as a signed-out
 browser allows: the live site sent the managed window to its sign-in address,
 the extension called that signed out, told the app, rechecked quietly, obeyed
 **Try again** pressed in the app, and reloaded itself after a rebuild. Nothing
-was typed into the sign-in page. Manual copy/paste remains available.
+was typed into the sign-in page. After the owner signed in, generic test
+questions were asked on the live page and their answers and source titles came
+back to a scratch copy of the app with nobody at the Mac, so the selectors
+above matched the live page on that date. Manual copy/paste remains available.
 
 ## Load it in Chrome
 
@@ -131,8 +134,16 @@ The numbers live in `extension/pacing.ts`.
   proved either way, is set aside for the learner and the queue moves on. So is
   a question whose finished answer does not show within 30 minutes.
 - **Only a real need for a person stops it:** a sign-in or access screen, a
-  pop-up, a layout it no longer recognises, a window it cannot make visible, or
-  a page it cannot reach after all the tries above. While stopped it opens
+  pop-up or notice, a layout it no longer recognises, a window it cannot make
+  visible, or a page it cannot reach after all the tries above. A notice is
+  recognised two ways, so a new one is not missed: any open pop-up shell of the
+  site (`.ec-modal`, whatever else it is called), and any page that shows both
+  an Accept and a Decline control. Such a notice can come back after a sign-in.
+  The app then says it needs you on the Mac; nothing is clicked.
+- **Sign-in pages expire.** Every quiet check, and **Try again**, sends the
+  managed window to Expert AI's own address again, so the site hands out a
+  fresh sign-in page; the app tells the learner to press Try again first.
+  Signing in in any tab of the same Chrome profile works as well. While stopped it opens
   Expert AI again quietly after 10, 30, 60 and 120 minutes and then every four
   hours, and carries on by itself once the page works. It never signs in and
   never dismisses a prompt.

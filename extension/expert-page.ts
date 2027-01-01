@@ -30,9 +30,12 @@ export const EXPERT_PAGE = {
   drawerClose: 'button[data-e2e="drawer-close-btn"]',
   access: '.ec-signout-modal, .ec-unauthorized-modal',
   popup: '.ec-disclaimer-modal, .ec-drug-dosing-agreement-modal, .ec-welcome-modal',
+  /** Every pop-up of the site sits in a shell of this class, closed shells included (seen live 2027-01-02). */
+  anyModal: '.ec-modal',
 } as const;
 
 export const POPUP_HELP = "Close the Expert AI pop-up, then retry.";
+export const NOTICE_HELP = "Expert AI is showing a notice with Accept and Decline. Read it and answer it yourself in the Expert AI window; the extension never clicks it.";
 export const ACCESS_HELP = "Step failed: reaching the question box. Expert AI is showing its signed-out or no-access notice. Sign in to Expert AI and use the university network, then retry. The question stays queued.";
 
 /** The page cannot enable Send while it is hidden (minimized window or a background tab). Not a sign-in problem. */
@@ -56,6 +59,28 @@ function popupShown(shell: Element): boolean {
   // An open dialog may overflow that shell, so check its descendants as well.
   return [shell, ...shell.querySelectorAll("*")].some((element) =>
     shown(element) && [...element.getClientRects()].some((rect) => rect.width > 0 && rect.height > 0));
+}
+const ACCEPT = /^\s*(i\s+)?(accept|agree)\b/i;
+const DECLINE = /^\s*(i\s+)?(decline|disagree|do\s+not\s+(accept|agree))\b/i;
+const label = (node: Element) => (node.textContent || (node as HTMLInputElement).value || node.getAttribute("aria-label") || "").trim();
+/**
+ * A notice that asks for a choice: the page shows both an Accept and a Decline control. It can
+ * come back after any sign-in, as a dialog or as a whole page, under class names this extension
+ * has never seen, so it is recognised by that pair alone. It is only ever reported, never clicked.
+ */
+export function noticeShown(doc: Document): boolean {
+  const controls = [...doc.querySelectorAll('button, [role="button"], a, input[type="button"], input[type="submit"]')].filter(shown);
+  return controls.some((node) => ACCEPT.test(label(node))) && controls.some((node) => DECLINE.test(label(node)));
+}
+/** An open pop-up of the site, whichever it is: the named ones, or any other shell of the site's pop-up class. */
+function sitePopupShown(doc: Document): boolean {
+  return [...doc.querySelectorAll(`${EXPERT_PAGE.popup}, ${EXPERT_PAGE.anyModal}`)].some(popupShown);
+}
+/** Throw for anything a person has to clear first: a no-access notice, an Accept/Decline notice, any other pop-up. */
+function blocked(doc: Document): void {
+  if ([...doc.querySelectorAll(EXPERT_PAGE.access)].some(popupShown)) throw new PageProblem("access", ACCESS_HELP);
+  if (noticeShown(doc)) throw new PageProblem("popup", NOTICE_HELP);
+  if (sitePopupShown(doc)) throw new PageProblem("popup", POPUP_HELP);
 }
 /** Why a matched element cannot be used, in words, so a failure can name what the page actually showed. */
 function whyUnusable(element: Element): string {
@@ -81,8 +106,7 @@ export function requireVisible(doc: Document) {
   if (doc.visibilityState !== "visible" || !doc.hasFocus()) throw new Error("Keep the Expert AI tab visible and its window focused, then retry.");
 }
 export function questionBox(doc: Document): HTMLElement {
-  if ([...doc.querySelectorAll(EXPERT_PAGE.access)].some(popupShown)) throw new PageProblem("access", ACCESS_HELP);
-  if ([...doc.querySelectorAll(EXPERT_PAGE.popup)].some(popupShown)) throw new PageProblem("popup", POPUP_HELP);
+  blocked(doc);
   const found = [...doc.querySelectorAll<HTMLElement>(EXPERT_PAGE.question)];
   const box = found.find(enabled);
   if (!box) {
@@ -105,7 +129,7 @@ export class SignedOutError extends PageProblem {
  * - `loading`: none of the above yet.
  */
 export function startScreen(doc: Document): "ready" | "blocked" | "signed-out" | "loading" {
-  if ([...doc.querySelectorAll(EXPERT_PAGE.access)].some(popupShown) || [...doc.querySelectorAll(EXPERT_PAGE.popup)].some(popupShown)) return "blocked";
+  if ([...doc.querySelectorAll(EXPERT_PAGE.access)].some(popupShown) || sitePopupShown(doc) || noticeShown(doc)) return "blocked";
   if ([...doc.querySelectorAll<HTMLElement>(EXPERT_PAGE.question)].some(enabled)) return "ready";
   const signIn = [...doc.querySelectorAll("a, button, input[type=submit], input[type=password]")].some((node) =>
     shown(node) && (node.matches("input[type=password]") || /^\s*(sign|log)\s*in\b/i.test(node.textContent ?? (node as HTMLInputElement).value ?? "")));

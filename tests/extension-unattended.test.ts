@@ -111,6 +111,42 @@ test("it never signs in, never dismisses a pop-up and never goes around an acces
   assert.match(String(h.reports.findLast((r) => r.kind === "access")?.action), /never works around an access limit/);
 });
 
+test("a notice with Accept and Decline that comes back after a sign-in needs you on the Mac: said in the app, never clicked, and asking carries on once it is gone", async () => {
+  const h = await fixture();
+  h.pageProblem("popup", "Expert AI is showing a notice with Accept and Decline. Read it and answer it yourself in the Expert AI window; the extension never clicks it.");
+  h.tick(); await h.until(() => h.health().stop?.kind === "popup");
+  assert.equal(h.submissions.length, 0, "nothing was filled or sent behind the notice");
+  assert.deepEqual(h.queue.map((q) => q.status), ["queued", "queued"]);
+  assert.equal(h.asides.length, 0);
+  await h.until(() => h.reports.some((r) => r.kind === "popup"));
+  const report = h.reports.findLast((r) => r.kind === "popup")!;
+  assert.equal(report.state, "stopped");
+  assert.equal(report.reason, "Expert AI is showing a notice that needs you on the Mac.");
+  assert.match(String(report.action), /Accept and Decline.*yourself.*on the Mac.*never clicks it/s);
+  assert.match(String(report.detail), /Accept and Decline/);
+  // The learner answers it on the Mac; the next quiet check finds the page usable and goes on.
+  h.pageProblem(undefined);
+  h.advance(PACING.recheckDelaysMs[0] + 1); h.tick();
+  await h.until(() => h.submissions.length === 1);
+  assert.equal(h.health().stop, undefined);
+});
+
+test("Try again opens a fresh sign-in page in the managed window instead of leaving an old, expired one", async () => {
+  const h = await fixture();
+  await answeredOnce(h);
+  h.advance(PACING.gapMs + 1);
+  h.foreignSite(true); h.expire();
+  h.tick(); await h.until(() => h.health().stop?.kind === "signed-out");
+  const before = h.navigations.length;
+  assert.match(String(h.health().stop.action), /Try again first.*fresh sign-in page.*old sign-in page expires/s);
+  // Later the learner presses Try again from another device: the window is sent to Expert AI's own
+  // address again, which is where the site hands out a new sign-in page.
+  h.press({ id: "cmd_fresh", type: "resume" });
+  h.tick(); await h.until(() => h.navigations.length > before);
+  assert.equal(h.navigations.at(-1), DEFAULT_CONFIG.expertUrl);
+  assert.equal(h.submissions.length, 1, "still nothing filled while signed out");
+});
+
 // ─── what passes by itself ──────────────────────────────────────────────────────────────────────
 
 /** Fail the first question until it has used up its tries (waits of 2, 5 and 15 minutes between them). */

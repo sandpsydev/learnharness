@@ -193,7 +193,7 @@ export interface VerifyHighlight {
 export const EXPERT_AI_STOP_REASONS: Record<ExpertAiStopKind, string> = {
 	"signed-out": "Expert AI is asking for a sign-in.",
 	access: "Expert AI says this browser has no access.",
-	popup: "Expert AI is showing a pop-up that a person has to accept.",
+	popup: "Expert AI is showing a notice that needs you on the Mac.",
 	layout: "Expert AI's page no longer looks the way the extension expects.",
 	hidden: "The Expert AI window on the Mac is hidden.",
 	unreachable: "Expert AI's page could not be opened or did not respond.",
@@ -202,11 +202,11 @@ export const EXPERT_AI_STOP_REASONS: Record<ExpertAiStopKind, string> = {
 /** What to do about each of them, in plain words. */
 export const EXPERT_AI_STOP_ACTIONS: Record<ExpertAiStopKind, string> = {
 	"signed-out":
-		"Sign in to Expert AI in the separate window the extension opened on the Mac, and tick “Stay signed in”. You can do this from another device over remote desktop. The extension never signs in for you. It checks again by itself now and then and carries on once the page works; press Try again to check right away.",
+		"Press Try again first: within a minute it opens a fresh sign-in page in the separate Expert AI window on the Mac (an old sign-in page expires). Sign in there, or in any tab of the same Chrome profile, and tick “Stay signed in”. Remote desktop from another device is fine. The extension never signs in for you; it carries on by itself once the page works.",
 	access:
 		"Expert AI is showing its no-access notice. Sign in and use the university network (or its VPN) on the Mac, then press Try again. The extension never works around an access limit.",
 	popup:
-		"Expert AI is showing a pop-up (a consent or terms box). A person has to read and accept it in the Expert AI window on the Mac; the extension never clicks it. Then press Try again.",
+		"Expert AI is showing a notice or pop-up (for example one with Accept and Decline, which can come back after a sign-in). Read and answer it yourself in the Expert AI window on the Mac; remote desktop is fine. The extension never clicks it. Then press Try again, or wait for the next quiet check.",
 	layout:
 		"Expert AI's page did not look the way the extension expects, several times in a row. Open the Expert AI window on the Mac and look: a notice or security check to clear, or a redesigned page that needs a new extension build. Then press Try again.",
 	hidden:

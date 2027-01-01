@@ -72,7 +72,7 @@ The extension says, once a minute, what automatic asking is doing. It keeps doin
   "state": "stopped",
   "kind": "signed-out",
   "reason": "Expert AI is asking for a sign-in.",
-  "action": "Sign in to Expert AI in the separate window the extension opened on the Mac, …",
+  "action": "Press Try again first: within a minute it opens a fresh sign-in page in the separate Expert AI window on the Mac, …",
   "detail": "The Expert AI window stayed on a page outside Expert AI, which is a sign-in or other page, for 30 seconds.",
   "paused": "(the same reason, for an app that only knows this older field)",
   "nextAt": "2027-01-02T09:30:00.000Z",

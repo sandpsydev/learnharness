@@ -1,5 +1,6 @@
 import { FocusNeededError, HIDDEN_HELP, LOADING_HELP, SignedOutError, answerContainer, canSubmit, clearDraft, conversationIsFresh, fillQuestion, promptEvidence, readAnswerWithSources, requireVisible, questionBox, startConversation, startScreen, submitQuestion } from "./expert-page";
 import { errorMessage } from "./types";
+import { PageProblem, problemKind } from "./problems";
 import type { Reply } from "./types";
 
 let pending: { requestId: string; prompt: string; automatic: boolean } | undefined;
@@ -111,7 +112,7 @@ async function waitForStartScreen(ms = 30_000) {
     } else signedOutSince = undefined;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  if (document.readyState && document.readyState !== "complete") throw new Error(LOADING_HELP);
+  if (document.readyState && document.readyState !== "complete") throw new PageProblem("slow", LOADING_HELP);
 }
 /** Bind an already-sent automatic question found on the page, so its answer can be collected. */
 function adopt(requestId: string, prompt: string) {
@@ -153,7 +154,7 @@ function install() { chrome.runtime.onMessage.addListener((message, sender, resp
       if (!current) return { ok: true };
       const answer = await readAnswerWithSources(current, location.href, true);
       return { ok: true, answer };
-    })().then(respond, (error) => respond({ ok: false, error: errorMessage(error) })).finally(() => {
+    })().then(respond, (error) => respond({ ok: false, error: errorMessage(error), ...(problemKind(error) ? { kind: problemKind(error) } : {}) })).finally(() => {
       returning = false;
       // Keep the binding for safe collection retry if local API delivery fails.
     });
@@ -218,7 +219,8 @@ function install() { chrome.runtime.onMessage.addListener((message, sender, resp
     controls.style.cssText = "padding:12px;border:2px solid #888;background:Canvas;color:CanvasText;font:14px system-ui";
     controls.textContent = `${message} Open the LearnHarness toolbar for Copy prompt and manual paste-back.`;
     document.body.prepend(controls);
-    respond({ ok: false, submitted, untouched: !filling, error: message, ...(hidden ? { hidden: true } : {}), ...(error instanceof SignedOutError ? { signedOut: true } : {}) });
+    const kind = hidden ? "hidden" : problemKind(error) ?? "page-step";
+    respond({ ok: false, submitted, untouched: !filling, error: message, kind, ...(hidden ? { hidden: true } : {}), ...(error instanceof SignedOutError ? { signedOut: true } : {}) });
   }).finally(() => { running = false; });
   return true;
 }); document.addEventListener("visibilitychange", attachControls); }

@@ -295,7 +295,11 @@ describe("saying so when Expert AI questions have stopped going out", () => {
 		assert.equal(verifyServer.expertAiStopped(AT, HOUR), null, "nothing waiting, nothing to say");
 		const chatId = newChat();
 		const [item] = verifyStore.addItems(chatId, [{ prompt: GOOD_PROMPT }]);
-		assert.deepEqual(verifyServer.expertAiStopped(AT, HOUR), { why: "paused", waiting: 1, reason: "Sign in first." });
+		const paused = verifyServer.expertAiStopped(AT, HOUR);
+		assert.equal(paused?.why, "paused");
+		assert.equal(paused?.waiting, 1);
+		assert.equal(paused?.reason, "Sign in first.");
+		assert.match(paused?.action ?? "", /Try again/);
 		await report({ automatic: false });
 		assert.equal(verifyServer.expertAiStopped(AT, HOUR)?.why, "off");
 		await report({ automatic: true });
@@ -307,6 +311,7 @@ describe("saying so when Expert AI questions have stopped going out", () => {
 	it("gives a fresh start time to hear from the extension, then says it never did", () => {
 		const g = globalThis as { __lhVerifyLastSeen?: string };
 		delete g.__lhVerifyLastSeen;
+		fs.rmSync(path.join(TMP_DATA, "verify", "extension.json"), { force: true }); // a fresh app with no saved report
 		const chatId = newChat();
 		const [item] = verifyStore.addItems(chatId, [{ prompt: GOOD_PROMPT }]);
 		assert.equal(verifyServer.expertAiStopped(AT, 60_000), null);

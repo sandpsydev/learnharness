@@ -21,6 +21,40 @@ export interface ActiveQuestion {
   sendTracked?: boolean;
   phase: "starting" | "asked" | "uncertain" | "manual";
 }
+/** Why an automatic attempt did not go through. The first group stops new questions (a person is
+ *  needed, or the page has failed too often to keep trying at the usual pace); the rest are temporary. */
+export type StopKind = "signed-out" | "access" | "popup" | "layout" | "hidden" | "unreachable";
+export type ProblemKind = StopKind | "slow" | "tab" | "app" | "page-step" | "no-answer" | "uncertain" | "prompt";
+/** The kinds a page can report that stop new questions at once. (`layout` and `unreachable` are
+ *  only ever concluded from repeated failures, never reported by a page.) */
+export const STOP_KINDS: readonly string[] = ["signed-out", "access", "popup", "layout", "hidden"];
+
+/** Everything the unattended mode remembers between checks. Kept in durable storage so a
+ *  browser restart does not forget which questions were set aside or that it is stopped. */
+export interface Health {
+  /** Only a person can fix this. It is rechecked quietly and occasionally. */
+  stop?: { kind: StopKind; reason: string; action: string; /** What the page actually showed. */ detail?: string; since: number; checks: number; nextCheckAt: number };
+  /** A temporary problem: tried again after a growing wait. */
+  retry?: { reason: string; attempts: number; nextAt: number };
+  /** Attempts per question that failed without sending anything. */
+  tries?: Record<string, number>;
+  /**
+   * A question that used up its tries. It is passed over while the next question has one go. If
+   * that fails too, the fault is the page or the network and nothing is set aside. If it goes
+   * out, this one gets a last go (`last`) and is set aside only if it fails again.
+   */
+  suspect?: { id: string; kind: ProblemKind; reason: string; last?: boolean };
+  /** Questions set aside for the learner. Never asked again, even if the app cannot be told yet. */
+  aside?: Record<string, { kind: "uncertain" | "failed" | "no-answer" | "prompt"; reason: string; at: number; told?: boolean }>;
+  /** The earliest time the next question may start (the gap after the last one). */
+  nextAskAt?: number;
+  day?: { date: string; count: number };
+  lastAnswerAt?: number;
+  /** Command ids already carried out, so a press is never applied twice. */
+  handled?: string[];
+}
+/** A press the learner made in the app. */
+export interface Command { id: string; type: "resume" | "skip"; itemId?: string }
 export interface SessionState {
   active?: ActiveQuestion; notice?: string;
   managedTabId?: number; managedWindowId?: number; automaticPaused?: string;

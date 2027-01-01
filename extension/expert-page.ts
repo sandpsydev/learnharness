@@ -1,5 +1,6 @@
 import { extractCitationIds } from "../src/core/contracts/verify";
 import type { VerifyReference } from "../src/core/contracts/verify";
+import { PageProblem } from "./problems";
 
 /**
  * Expert AI selectors from the owner's 2026-10-29 logged-in page inspection.
@@ -31,6 +32,7 @@ export const EXPERT_PAGE = {
   popup: '.ec-disclaimer-modal, .ec-drug-dosing-agreement-modal, .ec-welcome-modal',
 } as const;
 
+export const POPUP_HELP = "Close the Expert AI pop-up, then retry.";
 export const ACCESS_HELP = "Step failed: reaching the question box. Expert AI is showing its signed-out or no-access notice. Sign in to Expert AI and use the university network, then retry. The question stays queued.";
 
 /** The page cannot enable Send while it is hidden (minimized window or a background tab). Not a sign-in problem. */
@@ -79,21 +81,21 @@ export function requireVisible(doc: Document) {
   if (doc.visibilityState !== "visible" || !doc.hasFocus()) throw new Error("Keep the Expert AI tab visible and its window focused, then retry.");
 }
 export function questionBox(doc: Document): HTMLElement {
-  if ([...doc.querySelectorAll(EXPERT_PAGE.access)].some(popupShown)) throw new Error(ACCESS_HELP);
-  if ([...doc.querySelectorAll(EXPERT_PAGE.popup)].some(popupShown)) throw new Error("Close the Expert AI pop-up, then retry.");
+  if ([...doc.querySelectorAll(EXPERT_PAGE.access)].some(popupShown)) throw new PageProblem("access", ACCESS_HELP);
+  if ([...doc.querySelectorAll(EXPERT_PAGE.popup)].some(popupShown)) throw new PageProblem("popup", POPUP_HELP);
   const found = [...doc.querySelectorAll<HTMLElement>(EXPERT_PAGE.question)];
   const box = found.find(enabled);
   if (!box) {
     const detail = found.length ? `${found.length} found, none usable: ${[...new Set(found.map(whyUnusable))].join("; ")}` : "none found on the page";
-    throw new Error(`Step failed: finding the question box. It is unavailable (${detail}). If the window is signed out, sign in there; otherwise the page layout may have changed. The question stays queued.`);
+    throw new PageProblem("page-step", `Step failed: finding the question box. It is unavailable (${detail}). If the window is signed out, sign in there; otherwise the page layout may have changed. The question stays queued.`);
   }
   return box;
 }
 export const SIGNED_OUT_HELP = "Expert AI is showing its sign-in page instead of its start screen.";
 export const LOADING_HELP = "The Expert AI page was still loading its start screen after 30 seconds, so nothing was filled in. Check the window's connection; it will be tried again when you click Resume in the extension popup.";
 /** The managed page is genuinely on a sign-in screen, as opposed to still loading. */
-export class SignedOutError extends Error {
-  constructor() { super(SIGNED_OUT_HELP); }
+export class SignedOutError extends PageProblem {
+  constructor() { super("signed-out", SIGNED_OUT_HELP); }
 }
 /**
  * What a freshly opened or redirecting page is showing, from its own DOM.

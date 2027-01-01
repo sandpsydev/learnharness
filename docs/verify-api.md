@@ -64,16 +64,50 @@ The questions waiting to be run, oldest first — `queued` ones, then `asked` on
 
 ### `POST /v1/status`
 
-The extension says, once a minute, whether automatic asking is running. It keeps doing so while paused or switched off.
+The extension says, once a minute, what automatic asking is doing. It keeps doing so while stopped or switched off.
 
 ```json
-{ "automatic": true, "paused": "Sign in to Expert AI yourself." }
+{
+  "automatic": true,
+  "state": "stopped",
+  "kind": "signed-out",
+  "reason": "Expert AI is asking for a sign-in.",
+  "action": "Sign in to Expert AI in the separate window the extension opened on the Mac, …",
+  "detail": "The Expert AI window stayed on a page outside Expert AI, which is a sign-in or other page, for 30 seconds.",
+  "paused": "(the same reason, for an app that only knows this older field)",
+  "nextAt": "2027-01-02T09:30:00.000Z",
+  "lastAnswerAt": "2027-01-02T08:14:32.000Z",
+  "askedToday": 3,
+  "dailyCap": 20,
+  "asideCount": 1,
+  "handled": ["cmd_…"]
+}
 ```
 
 - `automatic` — required, the on/off switch.
-- `paused` — optional, the plain-English reason automatic asking has stopped.
+- `state` — `working`, `retrying` (a passing problem, tried again at `nextAt`), `stopped` (needs a person, or the page failed too often; checked again quietly at `nextAt`) or `limit` (today's cap is reached).
+- `kind` — for `stopped`: `signed-out`, `access`, `popup`, `hidden`, `layout`, `unreachable` or `manual` (a question taken over by hand is holding the queue).
+- `reason`, `action` — plain words for the learner: one short sentence on what happened, and what to do.
+- `detail` — what the extension actually saw on the page, shown folded away under the short words.
+- `handled` — ids of the presses (below) the extension has carried out.
 
-Reply: `{ "ok": true }`. When questions are waiting and the extension is paused, switched off, or has not checked in for ten minutes, the app says so on the home screen (Mac and phone) and on the Expert AI queue. The report is kept in memory only.
+Reply: `{ "ok": true, "commands": [{ "id": "cmd_…", "type": "resume" }, { "id": "cmd_…", "type": "skip", "itemId": "vq_…" }] }`. `commands` are what the learner pressed in the app (Try again, Skip this question) that the extension has not confirmed yet; each is sent again until its id comes back in `handled`, and dropped after a day. The learner's presses themselves go through the app's own `/api/verify/control` route, never through this API.
+
+The report and the unconfirmed presses are kept in `data/verify/extension.json`, so an app restart forgets neither. The app shows the report in plain words on the Expert AI queue (any device), and on the home screen when questions are waiting and nothing is asking them. It says the extension "has not checked in" after ten minutes of silence.
+
+### `POST /v1/queue/:id/aside`
+
+The extension could not finish this question and set it aside for the learner, so the queue goes on with the next one. It is never asked again on its own.
+
+```json
+{ "kind": "uncertain", "reason": "It may have been sent, but the page did not confirm it." }
+```
+
+`kind` is `uncertain` (may have been sent; never sent twice), `failed`, `no-answer` (sent, no finished answer seen in time) or `prompt` (failed the identifier check). Marks the item `aside`; it leaves `GET /v1/queue` and is listed for the learner. `409` if already answered; a question the learner skipped stays skipped. A late answer to a set-aside question is still accepted.
+
+### Old questions
+
+A question that waited more than 7 days without being asked is marked `expired` and is no longer offered here; one that was sent more than 48 hours ago with no answer is marked `aside`. Nothing is deleted. The extension also refuses by itself to ask a question older than 7 days.
 
 ### `POST /v1/queue/:id/asked`
 

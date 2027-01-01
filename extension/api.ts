@@ -1,5 +1,6 @@
 // Instantiated only by the service worker. Content scripts never get the token.
-import type { Config, QueueItem, Answer, Highlight } from "./types";
+import type { Config, QueueItem, Answer, Command, Highlight } from "./types";
+import type { StatusReport } from "./controller";
 export class VerifyApi {
   // Call the browser global directly; storing it unbound gives it this instance as its receiver.
   constructor(private config: Config, private fetchFn: typeof fetch = (input, init) => fetch(input, init)) {}
@@ -28,6 +29,8 @@ export class VerifyApi {
   asked(id: string) { return this.call(`queue/${encodeURIComponent(id)}/asked`, {}); }
   answer(id: string, answer: Answer) { return this.call<{ next: QueueItem | null }>(`queue/${encodeURIComponent(id)}/answer`, answer); }
   /** Tell the app whether automatic asking is running, so it can say when questions have stopped going out. */
-  status(status: { automatic: boolean; paused?: string }) { return this.call("status", status); }
+  status(status: StatusReport & { handled?: string[] }) { return this.call<{ commands?: Command[] }>("status", status); }
+  /** Set a question aside for the learner: it is not asked again, and the queue goes on. */
+  aside(id: string, body: { kind: "uncertain" | "failed" | "no-answer" | "prompt"; reason: string }) { return this.call(`queue/${encodeURIComponent(id)}/aside`, body); }
   highlight(highlight: Highlight) { return this.call("highlights", highlight); }
 }

@@ -1,11 +1,12 @@
 "use client";
 
 /**
- * Says so when Expert AI questions are waiting and nothing is asking them.
- * The Chrome extension can only put a "!" on its own toolbar icon, which is
- * easy to miss for weeks. View only: the fix is always in Chrome, on the Mac.
+ * Says so when Expert AI questions are waiting and nothing is asking them, on
+ * the home screen of the Mac and the phone. The details, and the buttons to
+ * try again or skip, are on the Expert AI queue page, which this links to.
  */
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { ExpertAiStopped } from "@/src/core";
 import { cn } from "@/lib/utils";
@@ -17,9 +18,9 @@ export function expertAiStoppedText(s: ExpertAiStopped): { headline: string; fix
 		? `, last answer ${new Date(s.lastAnswerAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`
 		: "";
 	const fix =
-		s.why === "paused" ? `The Chrome extension paused. ${s.reason ?? ""}`.trim()
-		: s.why === "off" ? "Automatic asking is switched off in the Chrome extension's settings."
-		: "The Chrome extension has not checked in. On the Mac, check that Chrome is open, then click the LearnHarness extension and follow what it says.";
+		s.why === "paused" ? `${s.reason ?? "The extension needs a person."} ${s.action ?? ""}`.trim()
+		: s.why === "off" ? (s.action ?? "Automatic asking is switched off in the Chrome extension's settings.")
+		: (s.action ?? "The Chrome extension has not checked in. On the Mac, check that Chrome is open, then click the LearnHarness extension and follow what it says.");
 	return { headline: `Expert AI has stopped: ${s.waiting} ${s.waiting === 1 ? "question" : "questions"} waiting${last}`, fix };
 }
 
@@ -30,6 +31,9 @@ export function ExpertAiStoppedView({ stopped, className }: { stopped: ExpertAiS
 		<div role="status" data-testid="expert-ai-stopped" className={cn("rounded-md border border-border bg-card/60 px-3 py-2 text-xs", className)}>
 			<p className="font-medium">{headline}</p>
 			<p className="mt-0.5 break-words text-muted-foreground">{fix}</p>
+			<Link href="/queue" data-testid="expert-ai-stopped-link" className="mt-1 inline-flex min-h-11 items-center underline underline-offset-2">
+				Open the Expert AI queue to try again or skip
+			</Link>
 		</div>
 	);
 }

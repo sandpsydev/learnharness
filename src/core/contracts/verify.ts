@@ -18,8 +18,31 @@
 // ─── The queue ──────────────────────────────────────────────────────────────
 
 /** queued → asked (the extension filled the prompt in) → answered (the
- *  learner sent the answer back). dismissed = the learner skipped it. */
-export type VerifyStatus = "queued" | "asked" | "answered" | "dismissed";
+ *  learner sent the answer back). dismissed = the learner skipped it.
+ *  aside = the extension could not finish it and set it aside for the learner
+ *  (it is never asked again on its own). expired = it waited longer than
+ *  EXPERT_QUESTION_MAX_AGE_DAYS without being asked, so it is kept but not asked. */
+export type VerifyStatus = "queued" | "asked" | "answered" | "dismissed" | "aside" | "expired";
+
+/** A question not asked after this many days is expired, not asked: a lesson that
+ *  old has moved on, and a backlog of them must not fire when the extension returns. */
+export const EXPERT_QUESTION_MAX_AGE_DAYS = 7;
+
+/** A question that was sent and has had no answer for this long is set aside:
+ *  the extension gives up on an answer long before this, so nothing is coming. */
+export const EXPERT_ASKED_STALE_HOURS = 48;
+
+/** Why the extension set a question aside instead of stopping the whole queue. */
+export type VerifyAsideKind = "uncertain" | "failed" | "no-answer" | "prompt";
+
+/** Why automatic asking is stopped and only a person can fix it. */
+export type ExpertAiStopKind = "signed-out" | "access" | "popup" | "layout" | "hidden" | "unreachable";
+
+/** What the extension last said it is doing. */
+export type ExpertAiExtensionState = "working" | "retrying" | "stopped" | "limit";
+
+/** What the learner sees, in one word. */
+export type ExpertAiState = "working" | "idle" | "retrying" | "stopped" | "limit" | "off" | "silent";
 
 /** Questions are waiting and nothing is asking them. `silent` = the browser
  *  extension has not checked in; `paused` carries the extension's own reason. */
@@ -27,8 +50,40 @@ export interface ExpertAiStopped {
 	why: "silent" | "off" | "paused";
 	waiting: number;
 	reason?: string;
+	/** What to do about it, in plain words. */
+	action?: string;
 	lastAnswerAt?: string;
 }
+
+/** What the learner is told about automatic asking, in plain words, on any device. */
+export interface ExpertAiStatus {
+	state: ExpertAiState;
+	/** One sentence: what is happening. */
+	headline: string;
+	/** What to do, when anything is needed. */
+	action?: string;
+	/** What the extension actually saw, for when the short words are not enough. */
+	detail?: string;
+	lastAnswerAt?: string;
+	/** When the next try or the next question is due. */
+	nextAt?: string;
+	waiting: number;
+	asked: number;
+	aside: number;
+	expired: number;
+	askedToday?: number;
+	dailyCap?: number;
+	/** Show Resume / Try again. */
+	canResume: boolean;
+	/** A Resume or Try again press is waiting for the extension's next check. */
+	resumePending: boolean;
+}
+
+/** What the learner may press. The extension picks each one up at its next check. */
+export type ExpertAiControl =
+	| { action: "resume" }
+	| { action: "skip"; id: string }
+	| { action: "clear-old" };
 
 /** A source returned by the learner. Inspected UpToDate topic cards carry
  * title + section but no link; legacy URL references remain valid. */
@@ -104,6 +159,12 @@ export interface VerifyItem {
 	createdAt: string;
 	updatedAt: string;
 	askedAt?: string;
+	/** Set aside by the extension (status "aside"): why, in plain words, and when. */
+	asideKind?: VerifyAsideKind;
+	asideReason?: string;
+	asideAt?: string;
+	/** When it was marked expired (status "expired"). Nothing is deleted. */
+	expiredAt?: string;
 	answer?: VerifyAnswer;
 	/** PubMed cross-check of the PMIDs/DOIs found in the answer. */
 	citationChecks?: CitationCheck[];
@@ -124,6 +185,129 @@ export interface VerifyHighlight {
 	references: VerifyReference[];
 	receivedAt: string;
 	deliveryJobId?: string;
+}
+
+// ─── What the learner is told about automatic asking ───────────────────────
+
+/** One short sentence for each reason automatic asking stops. */
+export const EXPERT_AI_STOP_REASONS: Record<ExpertAiStopKind, string> = {
+	"signed-out": "Expert AI is asking for a sign-in.",
+	access: "Expert AI says this browser has no access.",
+	popup: "Expert AI is showing a pop-up that a person has to accept.",
+	layout: "Expert AI's page no longer looks the way the extension expects.",
+	hidden: "The Expert AI window on the Mac is hidden.",
+	unreachable: "Expert AI's page could not be opened or did not respond.",
+};
+
+/** What to do about each of them, in plain words. */
+export const EXPERT_AI_STOP_ACTIONS: Record<ExpertAiStopKind, string> = {
+	"signed-out":
+		"Sign in to Expert AI in the separate window the extension opened on the Mac, and tick “Stay signed in”. You can do this from another device over remote desktop. The extension never signs in for you. It checks again by itself now and then and carries on once the page works; press Try again to check right away.",
+	access:
+		"Expert AI is showing its no-access notice. Sign in and use the university network (or its VPN) on the Mac, then press Try again. The extension never works around an access limit.",
+	popup:
+		"Expert AI is showing a pop-up (a consent or terms box). A person has to read and accept it in the Expert AI window on the Mac; the extension never clicks it. Then press Try again.",
+	layout:
+		"Expert AI's page did not look the way the extension expects, several times in a row. Open the Expert AI window on the Mac and look: a notice or security check to clear, or a redesigned page that needs a new extension build. Then press Try again.",
+	hidden:
+		"The Expert AI window on the Mac is minimized or completely covered, so the site will not enable Send. Show the window, then press Try again.",
+	unreachable:
+		"Nothing to do unless it lasts: this is usually the network or the site, and no question was lost. It keeps checking by itself, less often. If it lasts, look at the Mac's network and the Expert AI window, then press Try again.",
+};
+
+export const EXPERT_AI_SILENT_AFTER_MS = 10 * 60_000;
+
+/** What the extension last reported (the parts the wording needs). */
+export interface ExpertAiReportView {
+	automatic: boolean;
+	paused?: string;
+	state?: ExpertAiExtensionState;
+	kind?: string;
+	reason?: string;
+	action?: string;
+	detail?: string;
+	nextAt?: string;
+	lastAnswerAt?: string;
+	askedToday?: number;
+	dailyCap?: number;
+}
+
+/** The one place that turns the extension's report and the queue counts into the
+ *  words and buttons the learner sees, so the Mac and the phone always agree. */
+export function describeExpertAi(input: {
+	now: Date;
+	/** When the extension last contacted the app, or null if never this run. */
+	seenAt: string | null;
+	/** How long the app has run; a fresh start gives the extension time to check in. */
+	upMs: number;
+	report?: ExpertAiReportView;
+	counts: { waiting: number; asked: number; aside: number; expired: number };
+	lastAnswerAt?: string;
+	resumePending: boolean;
+}): ExpertAiStatus {
+	const { now, seenAt, report, counts } = input;
+	const base = {
+		waiting: counts.waiting,
+		asked: counts.asked,
+		aside: counts.aside,
+		expired: counts.expired,
+		...(report?.lastAnswerAt || input.lastAnswerAt ? { lastAnswerAt: [report?.lastAnswerAt, input.lastAnswerAt].filter((x): x is string => Boolean(x)).sort().at(-1) } : {}),
+		...(report?.askedToday !== undefined ? { askedToday: report.askedToday } : {}),
+		...(report?.dailyCap !== undefined ? { dailyCap: report.dailyCap } : {}),
+		resumePending: input.resumePending,
+	};
+	const silent = seenAt ? now.getTime() - Date.parse(seenAt) > EXPERT_AI_SILENT_AFTER_MS : input.upMs > EXPERT_AI_SILENT_AFTER_MS;
+	if (silent) {
+		return {
+			...base,
+			state: "silent",
+			headline: "The Chrome extension has not checked in.",
+			action: "Chrome may be closed, or the Mac asleep. Open Chrome on the Mac (you can do it over remote desktop); the extension carries on by itself once it is running. Try again is picked up as soon as it checks in.",
+			canResume: true,
+		};
+	}
+	if (report && !report.automatic) {
+		return { ...base, state: "off", headline: "Automatic asking is switched off.", action: "Switch it on in the Chrome extension's settings on the Mac.", canResume: false };
+	}
+	if (report && (report.state === "stopped" || (report.state === undefined && report.paused))) {
+		const kind = report.kind as ExpertAiStopKind | undefined;
+		const action = report.action ?? (kind && EXPERT_AI_STOP_ACTIONS[kind]) ?? "Open the Chrome extension on the Mac and follow what it says, then press Try again.";
+		return {
+			...base,
+			state: "stopped",
+			headline: `Stopped: ${(report.reason ?? report.paused ?? "the extension needs a person.").replace(/^Stopped:\s*/i, "")}`,
+			action,
+			...(report.detail ? { detail: report.detail } : {}),
+			...(report.nextAt ? { nextAt: report.nextAt } : {}),
+			canResume: true,
+		};
+	}
+	if (report?.state === "retrying") {
+		return {
+			...base,
+			state: "retrying",
+			headline: `Trying again shortly: ${report.reason ?? "a temporary problem."}`,
+			...(report.nextAt ? { nextAt: report.nextAt } : {}),
+			canResume: true,
+		};
+	}
+	if (report?.state === "limit") {
+		return {
+			...base,
+			state: "limit",
+			headline: `Today's limit of ${report.dailyCap ?? "a few"} questions is reached, to stay gentle on Expert AI. It carries on tomorrow.`,
+			...(report.nextAt ? { nextAt: report.nextAt } : {}),
+			canResume: false,
+		};
+	}
+	const idle = counts.waiting === 0 && counts.asked === 0;
+	return {
+		...base,
+		state: idle ? "idle" : "working",
+		headline: idle ? "Working. Nothing is waiting." : counts.asked > 0 ? "Working. A question is out and its answer will come back by itself." : "Working. Questions go out one at a time, spaced apart.",
+		...(report?.nextAt && !idle ? { nextAt: report.nextAt } : {}),
+		canResume: false,
+	};
 }
 
 // ─── Limits (the API contract's numbers) ────────────────────────────────────

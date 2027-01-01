@@ -29,7 +29,7 @@ async function harness(options: Options = {}) {
   const base = `chrome-extension://${id}/`;
   const local: { config: Config; attempt?: unknown } = { config: { ...DEFAULT_CONFIG, token: "private-fixture-token", automatic: options.automatic !== false } };
   const session: { state?: SessionState } = {};
-  const queue: QueueItem[] = ["a", "b"].map((key) => ({ id: key, chatId: "chat", chatTitle: "Generic lesson", prompt: `Explain the management approach for generic condition ${key}.`, status: "queued", createdAt: "2026-10-30T00:00:00Z" }));
+  const queue: QueueItem[] = ["a", "b"].map((key) => ({ id: key, chatId: "chat", chatTitle: "Generic lesson", prompt: `Explain the management approach for generic condition ${key}.`, status: "queued", createdAt: new Date().toISOString() }));
   // The learner's own window 1 with their Expert AI tab selected and focused.
   const windows = new Map<number, Win>([[1, { id: 1, focused: true, state: "normal", tabs: [7], active: 7 }]]);
   const tabs = new Map<number, Tab>([[7, { id: 7, windowId: 1, active: true, url: DEFAULT_CONFIG.expertUrl }]]);
@@ -311,7 +311,8 @@ test("a managed page that never becomes visible still pauses with the hidden mes
   h.tick();
   await h.until(() => Boolean(h.session.state?.automaticPaused));
   const reason = h.session.state!.automaticPaused!;
-  assert.match(reason, /hidden.*minimized or completely covered/i);
+  assert.match(reason, /window on the Mac is hidden/i);
+  assert.match(h.session.state!.notice!, /hidden.*minimized or completely covered/i);
   assert.doesNotMatch(reason + h.session.state!.notice, /sign in|university network/i, "a hidden page is not a sign-in problem");
   assert.equal(h.submits().length, 0, "nothing was sent");
   assert.equal(h.session.state!.active, undefined, "no stuck binding");

@@ -106,7 +106,7 @@ The learner uses LearnHarness from their phone on the ward, while the Mac at hom
   1. **Capture inbox (build first):** type a question or topic in seconds (the phone keyboard's dictation works). Text only: no photo or file attachments (owner decision, patient privacy), and a "no patient identifiers" reminder on the box. Captures show on the Mac's home screen as "Tonight's questions". One tap starts a teaching session on one; captures can be marked done or deleted. A capture can also be started right away from the phone.
   2. **Quick practice:** a short tap-to-answer A–E round from the learner's graph, filterable by organ system (e.g. the current rotation).
   3. **Short sessions:** start or continue a teaching session, laid out for a phone screen (including Explain my miss).
-  4. **Expert AI queue, view only:** see the waiting questions; asking stays at the Mac.
+  4. **Expert AI queue:** see the waiting questions and what automatic asking is doing; asking stays at the Mac. *Since 2027-01-01 it also has three presses (Try again, Skip this question, Clear old questions); see "Unattended Expert AI".*
 - **Stays on the Mac:** asking Expert AI (Chrome extension), the Anki review panel, PDF and SlideScribe import, the graph view, and settings.
 - **Cost:** none. Tailscale's free personal plan; the models still run on ChatGPT Plus.
 
@@ -162,6 +162,18 @@ The owner's verdict on the lessons so far: the learning experience is good, rete
 The owner chose fully automatic asking and return, removing the earlier click-only and autonomous-browser exclusions after the institutional-access risk and loss of prompt review were explained. `verify_queue` remains the tutor's trigger for management questions it should not answer from memory. The extension polls the paired local queue using Chrome alarms, survives service-worker sleep, and processes one screened prompt at a time in its own background tab without focusing the learner's window. Each question starts a fresh Standard-mode conversation; the dropdown is never changed. Only the queued prompt is sent.
 
 Automatic mode defaults on and has an off switch in extension settings. Sign-in, pop-ups, page failures and uncertain submissions pause it with a toolbar badge and a plain popup notice; it never signs in or resubmits an uncertain question. An untouched question stays queued. Finished answers return with sources through the existing hand-off and notice; manual asking, copy/paste return, Send and highlights stay available. Live checks belong to the owner; development uses generic fixtures only.
+
+### Unattended Expert AI (owner request 2027-01-01)
+
+The learner studies away from the Mac, and a single hiccup used to pause automatic asking until someone clicked Resume there. It now runs with nobody at the Mac:
+
+- **Passing trouble mends itself.** A slow page, a closed tab, a network drop or an app restart is retried after 2, 5 and 15 minutes. If the same question still fails, the next question gets one go: if that fails too the fault is the page or the network, nothing is set aside, and the extension falls back to quiet checks (after 10, 30, 60 and 120 minutes, then every 4 hours); if it goes out, the first question gets one last go and only then is set aside. A question whose sending is uncertain is never sent twice: it is set aside for the learner and the queue goes on. So is one that was sent but got no answer within 30 minutes.
+- **Only a real human need stops it:** a sign-in or no-access screen, a pop-up to accept, a hidden window, or a page it no longer recognises. It says which, checks again quietly at the same growing intervals, and carries on by itself once the page works. It never signs in, never clicks a consent, CAPTCHA or security prompt, and never works around an access limit. A sign-in page on another site (where Expert AI sends a signed-out browser) is recognised without any new permission.
+- **Seen and steered from any device.** The Expert AI queue screen says in plain words what is happening (working, last answer, or stopped because of what and what to do) and has Try again, Skip this question and Clear old questions; what the extension actually saw on the page is folded away underneath. On a laptop the screen is opened from the sidebar (Expert AI queue). The controls go through the app's own routes (tailnet-only on the phone link); the extension picks them up at its next check, within about a minute. The extension's loopback API is unchanged in who may call it. Try again also releases a question that was left open by hand in the popup.
+- **No backlog.** A question that waited more than 7 days is marked expired and kept, not asked (the extension refuses by itself as well); one sent more than 48 hours ago with no answer is set aside. Nothing is deleted.
+- **Gentle.** One question at a time, 5 minutes between questions, at most 20 a day. Only the page itself is used: no private interface, no cookies or sessions moved anywhere.
+- **Updates itself.** Every build carries a fingerprint. When an app update rebuilds the extension's folder, the running extension notices and reloads itself between questions, so Chrome never keeps an old worker next to new page scripts.
+- **Still needed at the Mac (over remote desktop is fine):** Chrome open with the profile that holds the extension, and the learner's own sign-in when UpToDate asks for it.
 
 ## Knowledge organizer (owner request 2026-11-04)
 
@@ -334,7 +346,7 @@ Wave A (parallel): `med-prompts`, `med-graph-tags`, `med-library`, `med-verify-a
 - **Page layout (owner screenshot, 2026-10-29):** "Ask a medical question…" box, a response-mode dropdown (default "Standard"), mic button, submit arrow, and a "New conversation" button; the sidebar lists past conversations. The page warns "Do not input any personal data, including PHI", so generated prompts are always generic: never names, hospital numbers or other identifiers, even if the learner mentions a real patient. Expert AI is labelled an experimental Gen-AI pilot, so its answers are still cross-checked against the PubMed references they cite.
 - **Conversations (owner decision):** every question starts a fresh conversation ("New conversation" first), so each answer is independent. Each prompt is therefore fully self-contained.
 - **Mode (owner decision):** always "Standard"; the extension never touches the dropdown.
-- **Not logged in / off network:** if the page shows a sign-in or access screen instead of the question box, the extension does nothing and tells the learner to sign in (or use the uni network); the question stays queued.
+- **Not logged in / off network:** if the page shows a sign-in or access screen instead of the question box, the extension does nothing and tells the learner to sign in (or use the uni network); the question stays queued. It checks again by itself now and then (see "Unattended Expert AI").
 - **Config:** Expert AI URL (default above); local app address.
 - **Maintenance risk:** UpToDate UI changes can break fill/send. Fallback: prompt on the clipboard, manual paste-back.
 - OpenEvidence: not integrated (no confirmed public API / eligibility outside US HCPs).
